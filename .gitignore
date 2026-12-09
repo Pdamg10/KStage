@@ -20,3 +20,13 @@ assets/local/
 *.mp4
 *.webm
 *.mkv
+
+# Local AIEF memory, workflows, and AI adapters (kept local only)
+.ai-adapters/
+.cursor/
+.github/copilot-instructions.md
+AGENTS.md
+context/
+docs/
+workflow/
+scripts/aief.py
