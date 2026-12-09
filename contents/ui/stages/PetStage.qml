@@ -384,8 +384,8 @@ Item {
                 const impact = Math.abs(root.vy)
 
                 if (impact > 210) {
-                    const squashRatio = Math.min(0.28, impact / 2200)
-                    root.triggerSquash(1.0 + squashRatio, 1.0 - squashRatio * 0.9)
+                    const squashRatio = Math.min(0.14, impact / 3600)
+                    root.triggerSquash(1.0 + squashRatio, 1.0 - squashRatio * 0.85)
                     root.vy = -impact * 0.36
                     root.vx = root.vx * 0.72
                 } else {
@@ -397,39 +397,35 @@ Item {
                     root.liftTilt = 0
 
                     if (fallDistance > 55 && root.reactionState === "none") {
-                        root.triggerSquash(1.22, 0.78)
+                        root.triggerSquash(1.08, 0.92)
                         root.reactionState = "landed"
                         root.showBubble("¡plop!", 1400)
                         reactionResetTimer.interval = 1100
                         reactionResetTimer.restart()
                     } else {
-                        root.triggerSquash(1.10, 0.90)
+                        root.triggerSquash(1.04, 0.96)
                     }
                 }
             }
         }
     }
 
-    // Smooth spring return for squash-and-stretch
+    // Smooth non-overshooting spring return for squash-and-stretch (zero zoom/scale bounce on landing)
     ParallelAnimation {
         id: squashAnim
         NumberAnimation {
             target: root
             property: "squashX"
             to: 1.0
-            duration: 340
-            easing.type: Easing.OutElastic
-            easing.amplitude: 0.7
-            easing.period: 0.45
+            duration: 210
+            easing.type: Easing.OutCubic
         }
         NumberAnimation {
             target: root
             property: "squashY"
             to: 1.0
-            duration: 340
-            easing.type: Easing.OutElastic
-            easing.amplitude: 0.7
-            easing.period: 0.45
+            duration: 210
+            easing.type: Easing.OutCubic
         }
     }
 

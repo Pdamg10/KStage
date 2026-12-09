@@ -40,9 +40,10 @@ Window {
     readonly property int compactW: clampedPetSize + padX * 2
     readonly property int compactH: clampedPetSize + padTop + padBottom
 
-    // Request full-screen stationary canvas ONLY while dragging or flying from a user throw
-    readonly property bool isFullScreenCanvas: petStage.isLifted || petStage.isThrown
-    // Track the ACTUAL compositor-committed surface size so windowOriginX/Y never desyncs by 1-2 frames!
+    // Request full-screen stationary canvas while dragging, flying from a throw, or briefly settling on the floor
+    readonly property bool needsFullScreen: petStage.isLifted || petStage.isThrown
+    property bool isFullScreenCanvas: false
+    // Track the ACTUAL surface size so windowOriginX/Y stays synchronized during Wayland configure frames
     readonly property bool surfaceIsFullScreen: petWin.width >= (availW - 24) && petWin.height >= (availH - 24)
 
     readonly property int liveCompactOriginX: Math.max(0, Math.min(Math.max(0, availW - compactW), Math.round(petStage.petX) - padX))
@@ -52,9 +53,28 @@ Window {
     property int lockedCompactOriginX: 0
     readonly property int activeCompactOriginX: isFullScreenCanvas ? lockedCompactOriginX : liveCompactOriginX
 
-    onIsFullScreenCanvasChanged: {
-        if (isFullScreenCanvas) {
-            lockedCompactOriginX = liveCompactOriginX
+    // Short post-landing grace delay so the settle animation finishes cleanly on the stationary surface
+    // BEFORE shrinking the Wayland layer surface back to compact (eliminates landing resize-zoom artifact!)
+    Timer {
+        id: shrinkDelayTimer
+        interval: 220
+        repeat: false
+        onTriggered: {
+            if (!petWin.needsFullScreen) {
+                petWin.isFullScreenCanvas = false
+            }
+        }
+    }
+
+    onNeedsFullScreenChanged: {
+        if (needsFullScreen) {
+            shrinkDelayTimer.stop()
+            if (!isFullScreenCanvas) {
+                lockedCompactOriginX = liveCompactOriginX
+                isFullScreenCanvas = true
+            }
+        } else if (isFullScreenCanvas) {
+            shrinkDelayTimer.restart()
         }
     }
 

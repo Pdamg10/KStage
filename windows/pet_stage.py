@@ -581,8 +581,8 @@ class PetStageWidget(QWidget):
                 self.pet_y = self.floor_y
                 impact = abs(self.vy)
                 if impact > 210.0:
-                    sr = min(0.28, impact / 2200.0)
-                    self.trigger_squash(1.0 + sr, 1.0 - sr * 0.9)
+                    sr = min(0.14, impact / 3600.0)
+                    self.trigger_squash(1.0 + sr, 1.0 - sr * 0.85)
                     self.vy = -impact * 0.36
                     self.vx *= 0.72
                 else:
@@ -593,12 +593,12 @@ class PetStageWidget(QWidget):
                     self.is_thrown = False
                     self.lift_tilt = 0.0
                     if fall_dist > 55.0 and self.reaction_state == "none":
-                        self.trigger_squash(1.22, 0.78)
+                        self.trigger_squash(1.08, 0.92)
                         self.reaction_state = "landed"
                         self.show_bubble("¡plop!", 1400)
                         self._reaction_reset_timer.start(1100)
                     else:
-                        self.trigger_squash(1.10, 0.90)
+                        self.trigger_squash(1.04, 0.96)
 
         # 2. Autonomous stroll
         if self._walking:
@@ -615,15 +615,15 @@ class PetStageWidget(QWidget):
                 if self.auto_wander and self.reaction_state == "none" and random.random() < 0.48:
                     self.trigger_spontaneous_action(True)
 
-        # 3. Squash & stretch spring return
+        # 3. Squash & stretch smooth cubic return (zero elastic zoom overshoot)
         if self._squashing:
-            st = (now - self._squash_start_t) / 0.34
+            st = (now - self._squash_start_t) / 0.21
             if st >= 1.0:
                 self.squash_x = 1.0
                 self.squash_y = 1.0
                 self._squashing = False
             else:
-                decay = math.exp(-5.0 * st) * math.cos(st * math.pi * 2.5)
+                decay = (1.0 - st) ** 3
                 self.squash_x = 1.0 + (self._squash_from_x - 1.0) * decay
                 self.squash_y = 1.0 + (self._squash_from_y - 1.0) * decay
 
