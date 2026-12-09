@@ -3,7 +3,9 @@ import QtQuick.Window
 import org.kde.layershell 1.0 as LayerShell
 
 // Independent transparent Wayland/X11 floating window for full-screen free-roaming KStage pet!
-// Lets the user drag, toss, and watch the pet wander across the ENTIRE monitor without enlarging the clock widget.
+// At rest / walking / bouncing: compact click-through window around the pet.
+// While actively dragging (isLifted): temporarily expands to a stationary full-screen canvas
+// so Wayland pointer coordinates are 100% absolute with ZERO compositor feedback loop or launch spikes.
 Window {
     id: petWin
 
@@ -25,8 +27,6 @@ Window {
     property color textColor: "#f8fafc"
     property color accentColor: "#c4b5fd"
 
-    // Compact window bounding box around the pet + room for speech bubble & floating notes
-    // Everything outside this small window remains 100% click-through on the desktop!
     readonly property int padX: 52
     readonly property int padTop: 58
     readonly property int padBottom: 14
@@ -35,15 +35,25 @@ Window {
     readonly property int availW: Math.max(320, Screen.desktopAvailableWidth > 0 ? Screen.desktopAvailableWidth : Screen.width)
     readonly property int availH: Math.max(240, Screen.desktopAvailableHeight > 0 ? Screen.desktopAvailableHeight : Screen.height)
 
-    width: clampedPetSize + padX * 2
-    height: clampedPetSize + padTop + padBottom
+    readonly property int compactW: clampedPetSize + padX * 2
+    readonly property int compactH: clampedPetSize + padTop + padBottom
+    // Full-screen stationary canvas ONLY while dragging or flying from a throw -> zero Wayland jitter
+    readonly property bool isFullScreenCanvas: petStage.isLifted || petStage.isThrown
+
+    width: isFullScreenCanvas ? availW : compactW
+    height: isFullScreenCanvas ? availH : compactH
     color: "transparent"
     visible: true
     flags: Qt.FramelessWindowHint | Qt.Tool | Qt.WindowDoesNotAcceptFocus
 
-    // Keep window origin strictly non-negative & inside screen bounds (100% Wayland LayerShell compliant)
-    readonly property int targetWinX: Math.max(0, Math.min(Math.max(0, availW - width), Math.round(petStage.petX - padX)))
-    readonly property int targetWinY: Math.max(0, Math.min(Math.max(0, availH - height), Math.round(petStage.petY - padTop)))
+    // Stationary (0,0) while dragging/thrown; while walking/hopping, keep Y pinned to floor so small hops never churn Wayland margins!
+    readonly property int targetWinX: isFullScreenCanvas
+        ? 0
+        : Math.max(0, Math.min(Math.max(0, availW - compactW), Math.round(petStage.petX - padX)))
+    readonly property int targetWinY: isFullScreenCanvas
+        ? 0
+        : Math.max(0, Math.min(Math.max(0, availH - compactH),
+            Math.round((petStage.altitude <= padTop - 14 ? petStage.floorY : petStage.petY) - padTop)))
 
     // X11 fallback positioning (Wayland uses LayerShell.Window.margins below)
     x: targetWinX

@@ -667,15 +667,15 @@ class PetStageWidget(QWidget):
             dx = pos.x() - self._last_drag_pos.x()
             dy = pos.y() - self._last_drag_pos.y()
             self._drag_dist += math.hypot(dx, dy)
-            if not self.is_lifted and self._drag_dist >= 6.0:
+            if not self.is_lifted and self._drag_dist >= 10.0:
                 self.is_lifted = True
                 self.reaction_state = "none"
                 self.show_bubble("¡eh!", 900)
             if self.is_lifted:
                 now = time.monotonic()
-                dt = max(0.008, now - self._last_drag_t)
-                self.vx = max(-1300.0, min(1300.0, self.vx * 0.45 + (dx / dt) * 0.55))
-                self.vy = max(-1300.0, min(1000.0, self.vy * 0.45 + (dy / dt) * 0.55))
+                dt = max(0.012, now - self._last_drag_t)
+                self.vx = max(-950.0, min(950.0, self.vx * 0.5 + (dx / dt) * 0.5))
+                self.vy = max(-950.0, min(850.0, self.vy * 0.5 + (dy / dt) * 0.5))
                 self.pet_x = max(self.min_x, min(self.max_x, self.pet_x + dx))
                 self.pet_y = max(self.ceiling_y, min(self.floor_y, self.pet_y + dy))
                 if abs(dx) > 0.8:
@@ -700,6 +700,9 @@ class PetStageWidget(QWidget):
             if not self.is_lifted:
                 self.trigger_poke_reaction()
             else:
+                if (time.monotonic() - self._last_drag_t) > 0.09:
+                    self.vx = 0.0
+                    self.vy = 0.0
                 self.is_lifted = False
                 self.lift_tilt = 0.0
                 self.drop_peak_y = self.pet_y
