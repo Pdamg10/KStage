@@ -18,7 +18,7 @@
         "License": "MIT",
         "Name": "KStage",
         "Name[es]": "KStage",
-        "Version": "0.9.0",
+        "Version": "0.9.1",
         "Website": "https://github.com/Pdamg10/KStage"
     },
     "X-Plasma-API": "declarativeappletscript",

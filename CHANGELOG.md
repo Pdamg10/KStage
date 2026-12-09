@@ -1,5 +1,14 @@
 # Changelog — KStage (`org.pham.widget`)
 
+## v0.9.1 — Pet Subsystem Audit & Wayland / Windows Stability
+- **Rock-Solid Wayland `LayerShell` Free-Roam (`FreePetWindow.qml`):** Switched to `AnchorBottom | AnchorLeft` with `exclusionZone: 0`, `activateOnShow: false`, live surface-origin synchronization (`surfaceIsFullScreen` + `lockedCompactOriginX`), post-landing shrink grace delay, and KWin-native `"on-screen-display"` / `"desktop"` scopes (omitting `Qt.Tool` on Wayland) to eliminate drag feedback loops, 1-frame teleports, and KWin/HyprKwin/AnimatedTiling resize-zoom morphs.
+- **Un-Rotated Pointer Handling (`PetStage.qml`):** Moved `petMouse` outside transformed `petActor` and expanded it over the static canvas during drag so `liftTilt`, `spinAngle`, and `squashX/Y` never distort drag coordinates or trigger false drags on clicks.
+- **Expression, Physics & Autonomy Fixes (Linux + Windows):**
+  - Fixed `effectiveExpression` precedence so hopping poke reactions display their real facial expressions (`love`, `wink`, `cheeky`, `cool`, `spin`, `tickled`, etc.) while `"falling"` is reserved for thrown/dropped falls.
+  - Replaced elastic landing overshoot with crisp non-overshooting `OutCubic` settle on both Plasma 6 and Windows.
+  - Fixed `onPressed` animation-stop race, mid-air `sleepy` click freeze, `builtInKumo` face anchor conflict, `"proud"` outline pixel guard, and `paintEvent` bounds mutation in Windows.
+  - Decoupled floating musical notes (`showMusicNotes`) from temporary reactions so autonomous strolling, hopping, and spontaneous expressions stay active both with and without music while notes keep drifting seamlessly.
+
 ## v0.9.0 — Full-Screen Free-Roaming Pet (KDE Plasma 6 Wayland/X11 + Windows)
 - **Independent Free-Roaming Pet Window (`contents/ui/stages/FreePetWindow.qml` & `windows/free_pet_window.py`):** The pet now roams, jumps, and can be grabbed and tossed freely across the **entire screen** without enlarging the clock widget!
   - Uses native `org.kde.layershell` (`LayerShell.Window`) on KDE Plasma 6 Wayland (with automatic X11 fallback) and a transparent click-through-outside frameless window on Windows 10/11 (multi-monitor aware).

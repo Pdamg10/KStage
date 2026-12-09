@@ -56,7 +56,7 @@ Diseñado bajo el principio **`Idle = 0 FPS`**: solo el módulo activo vive en m
 
 ### Opción 2 — Desde un archivo `.plasmoid` descargado
 ```bash
-kpackagetool6 -t Plasma/Applet -i org.pham.widget-v0.9.0.plasmoid
+kpackagetool6 -t Plasma/Applet -i org.pham.widget-v0.9.1.plasmoid
 ```
 *(Si ya tenías una versión anterior, usa `-u` en lugar de `-i`.)*
 
