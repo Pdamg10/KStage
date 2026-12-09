@@ -27,8 +27,8 @@ Window {
     property color textColor: "#f8fafc"
     property color accentColor: "#c4b5fd"
 
-    readonly property int padX: 52
-    readonly property int padTop: 58
+    readonly property int padX: 60
+    readonly property int padTop: 84
     readonly property int padBottom: 14
     readonly property int clampedPetSize: Math.max(48, Math.min(180, petSize))
 
@@ -37,7 +37,7 @@ Window {
 
     readonly property int compactW: clampedPetSize + padX * 2
     readonly property int compactH: clampedPetSize + padTop + padBottom
-    // Full-screen stationary canvas ONLY while dragging or flying from a throw -> zero Wayland jitter
+    // Full-screen stationary canvas ONLY while dragging or flying from a user throw
     readonly property bool isFullScreenCanvas: petStage.isLifted || petStage.isThrown
 
     width: isFullScreenCanvas ? availW : compactW
@@ -46,14 +46,15 @@ Window {
     visible: true
     flags: Qt.FramelessWindowHint | Qt.Tool | Qt.WindowDoesNotAcceptFocus
 
-    // Stationary (0,0) while dragging/thrown; while walking/hopping, keep Y pinned to floor so small hops never churn Wayland margins!
+    // Stationary (0,0) while dragging/thrown.
+    // Otherwise: Y stays permanently pinned to the floor (all hops/spins/bubbles fit inside padTop=84!)
+    // and X tracks Math.round(petX) cleanly so visualPetX stays constant during walks -> ZERO Wayland jumps!
     readonly property int targetWinX: isFullScreenCanvas
         ? 0
-        : Math.max(0, Math.min(Math.max(0, availW - compactW), Math.round(petStage.petX - padX)))
+        : Math.max(0, Math.min(Math.max(0, availW - compactW), Math.round(petStage.petX) - padX))
     readonly property int targetWinY: isFullScreenCanvas
         ? 0
-        : Math.max(0, Math.min(Math.max(0, availH - compactH),
-            Math.round((petStage.altitude <= padTop - 14 ? petStage.floorY : petStage.petY) - padTop)))
+        : Math.max(0, availH - compactH)
 
     // X11 fallback positioning (Wayland uses LayerShell.Window.margins below)
     x: targetWinX

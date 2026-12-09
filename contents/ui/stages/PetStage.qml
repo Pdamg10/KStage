@@ -72,9 +72,9 @@ Item {
     readonly property real maxX: Math.max(0, stageWidth - effectivePetSize)
     readonly property real altitude: Math.max(0, floorY - petY)
 
-    // Visual position inside this Item (equals petX/petY in widget mode; offset by floating window origin in freeMode)
-    readonly property real visualPetX: freeMode ? (petX - windowOriginX) : petX
-    readonly property real visualPetY: freeMode ? (petY - windowOriginY) : petY
+    // Visual position inside this Item (integer-snapped against windowOrigin in freeMode to prevent 1-px Wayland jitter)
+    readonly property real visualPetX: freeMode ? (Math.round(petX) - windowOriginX) : petX
+    readonly property real visualPetY: freeMode ? (Math.round(petY) - windowOriginY) : petY
 
     readonly property bool isGrooving: reactToMusic && musicPlaying && !isLifted && !isAirborne && reactionState === "none"
 
@@ -145,8 +145,8 @@ Item {
             reactionState = "tickled"
             showBubble("¡jajaja! ✦", 2300)
             triggerSquash(1.18, 0.84)
-            vy = -280
-            vx = (Math.random() - 0.5) * 140
+            vy = -265
+            vx = freeMode ? 0 : (Math.random() - 0.5) * 140
             dropPeakY = petY
             isAirborne = true
             reactionResetTimer.interval = 2100
@@ -181,8 +181,8 @@ Item {
 
         if (chosen.hopVy < 0 && !isAirborne) {
             triggerSquash(0.86, 1.16)
-            vy = chosen.hopVy
-            vx = (Math.random() - 0.5) * 90
+            vy = freeMode ? Math.max(-275, chosen.hopVy) : chosen.hopVy
+            vx = freeMode ? 0 : (Math.random() - 0.5) * 90
             dropPeakY = petY
             isAirborne = true
         } else {
@@ -258,7 +258,7 @@ Item {
             triggerSquash(0.87, 1.15)
             if (!isAirborne) {
                 vy = -220
-                vx = (facingRight ? 1 : -1) * (35 + Math.random() * 45)
+                vx = freeMode ? 0 : (facingRight ? 1 : -1) * (35 + Math.random() * 45)
                 dropPeakY = petY
                 isAirborne = true
             }
@@ -303,10 +303,17 @@ Item {
 
     function startAutonomousHop() {
         if (maxX <= 20 || isGrabbed || isLifted || isAirborne) return
-        const goRight = (petX < maxX * 0.25) ? true : ((petX > maxX * 0.75) ? false : Math.random() < 0.5)
-        facingRight = goRight
-        vx = (goRight ? 1 : -1) * (95 + Math.random() * 85)
-        vy = -(225 + Math.random() * 75)
+        if (freeMode) {
+            // In Wayland LayerShell freeMode, hop joyfully in place inside the stationary window
+            // (zero horizontal margin churn while jumping!)
+            vx = 0
+            vy = -(220 + Math.random() * 65)
+        } else {
+            const goRight = (petX < maxX * 0.25) ? true : ((petX > maxX * 0.75) ? false : Math.random() < 0.5)
+            facingRight = goRight
+            vx = (goRight ? 1 : -1) * (95 + Math.random() * 85)
+            vy = -(225 + Math.random() * 75)
+        }
         dropPeakY = petY
         triggerSquash(0.86, 1.16)
         isAirborne = true
