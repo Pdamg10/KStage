@@ -193,8 +193,12 @@ class PetStageWidget(QWidget):
             self.world_pos_changed.emit(self.pet_x, self.pet_y)
 
     @property
+    def show_music_notes(self) -> bool:
+        return self.react_to_music and self.music_playing and not self.is_lifted
+
+    @property
     def is_grooving(self) -> bool:
-        return self.react_to_music and self.music_playing and not self.is_grabbed and not self.is_lifted and not self.is_airborne and self.reaction_state == "none"
+        return self.show_music_notes and not self.is_grabbed and not self.is_airborne and not self._walking and self.reaction_state == "none"
 
     @property
     def effective_expression(self) -> str:
@@ -306,7 +310,7 @@ class PetStageWidget(QWidget):
             self._ensure_bounds()
 
     def _needs_anim_loop(self) -> bool:
-        return self.is_airborne or self._walking or self._spinning or self._squashing or self.is_grooving
+        return self.is_airborne or self._walking or self._spinning or self._squashing or self.show_music_notes
 
     def _sync_anim_loop(self) -> None:
         if self._needs_anim_loop():
@@ -510,8 +514,6 @@ class PetStageWidget(QWidget):
             return
         if self.reaction_state != "none" or self.health_mood == "low_battery":
             return
-        if self.react_to_music and self.music_playing:
-            return
         can_move = self.max_x > 18
         roll = random.random()
         if can_move and roll < 0.44:
@@ -662,6 +664,7 @@ class PetStageWidget(QWidget):
             self._squashing = False
             self._look_timer.stop()
             self._reaction_reset_timer.stop()
+            self.reaction_state = "none"
             self.spin_angle = 0.0
             self.squash_x = 1.0
             self.squash_y = 1.0
@@ -792,8 +795,8 @@ class PetStageWidget(QWidget):
             draw_pixel_pet(painter, local_rect, self.avatar_mode, expr, self.is_blinking, self.facing_right, self.walk_step, self.accent_color.name())
         painter.restore()
 
-        # 3. 4 Staggered floating musical notes while grooving
-        if self.is_grooving:
+        # 3. 4 Staggered floating musical notes while music is playing (never cut off by autonomous expressions)
+        if self.show_music_notes:
             elapsed = time.monotonic() - self._music_start_t
             cycle_len = 3.64
             fly_len = 1.60

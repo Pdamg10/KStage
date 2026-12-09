@@ -78,7 +78,8 @@ Item {
     readonly property real visualPetX: freeMode ? (Math.round(petX) - windowOriginX) : petX
     readonly property real visualPetY: freeMode ? (Math.round(petY) - windowOriginY) : petY
 
-    readonly property bool isGrooving: reactToMusic && musicPlaying && !isGrabbed && !isLifted && !isAirborne && reactionState === "none"
+    readonly property bool showMusicNotes: reactToMusic && musicPlaying && !isLifted
+    readonly property bool isGrooving: showMusicNotes && !isGrabbed && !isAirborne && !wanderMoveAnim.running && reactionState === "none"
 
     readonly property string effectiveExpression: {
         if (isLifted) return "lifted"
@@ -562,10 +563,6 @@ Item {
             if (root.reactionState !== "none" || root.healthMood === "low_battery") {
                 return
             }
-            // Don't abruptly interrupt active music grooving & floating notes with random idle reactions
-            if (root.reactToMusic && root.musicPlaying) {
-                return
-            }
 
             const canMove = root.maxX > 18
             const roll = Math.random()
@@ -685,7 +682,7 @@ Item {
             // Smooth ease-out rise + soft air sway + appear-linger-fade opacity curve
             readonly property real easedRise: 1.0 - Math.pow(1.0 - progress, 2.4)
             readonly property real noteOpacity: {
-                if (!root.isGrooving || progress <= 0.001 || progress >= 0.999) return 0
+                if (!root.showMusicNotes || progress <= 0.001 || progress >= 0.999) return 0
                 if (progress < 0.22) return (progress / 0.22) * 0.94
                 if (progress < 0.56) return 0.94
                 return Math.max(0, ((1.0 - progress) / 0.44) * 0.94)
@@ -713,7 +710,7 @@ Item {
 
             SequentialAnimation {
                 id: noteCycleAnim
-                running: root.isGrooving
+                running: root.showMusicNotes
                 loops: Animation.Infinite
 
                 PauseAnimation {
@@ -1273,6 +1270,7 @@ Item {
             reactionResetTimer.stop()
             physicsLoop.stop()
 
+            root.reactionState = "none"
             root.spinAngle = 0
             root.squashX = 1.0
             root.squashY = 1.0
@@ -1410,6 +1408,7 @@ Item {
             root.isLifted = false
             root.liftTilt = 0
             root.isThrown = false
+            root.reactionState = "none"
             fullDragSynced = false
             if (root.petY < root.floorY - 1) {
                 root.dropPeakY = root.petY
