@@ -1,5 +1,11 @@
 # Changelog — KStage (`org.pham.widget`)
 
+## v0.8.0 — Windows Desktop Edition (`windows/` + Automated `.exe` CI)
+- **Native Windows 10/11 Port (`windows/`):** Lightweight PyQt6 frameless transparent desktop widget (`WindowStaysOnBottomHint` + System Tray + lock/move/resize + optional Windows Startup Registry integration).
+- **Zero-Duplication Shared Catalog:** `windows/pets_loader.py` loads all **44 pixel-art characters** directly from `contents/ui/stages/pixelPets.js`.
+- **Full Feature Parity:** Exact 1:1 `18×18` pixel-art renderer (`windows/pixel_pet_canvas.py`), `Idle = 0 FPS` gravity/bounce physics + autonomous roaming + 4 floating musical notes (`windows/pet_stage.py`), lazy Image/GIF/Video stage (`windows/media_stage.py`), quiet `psutil` vitals (`windows/health_monitor.py`), Windows SMTC music controls (`windows/music_bridge.py`), and native 5-tab Settings dialog (`windows/config_dialog.py`).
+- **Automated Windows `.exe` Build:** Added `windows/build.bat` and `.github/workflows/build-windows.yml` to compile and attach `KStage-Windows.exe` automatically on every `v*` release tag.
+
 ## v0.7.0 — Public Release Readiness
 - **Universal MPRIS2 Music Integration:** Default mode switched to automatic (`any`) working out of the box with Spotify, browsers, Elisa, VLC, Rhythmbox, and any MPRIS2 player, plus a configurable preferred-player filter (`musicPreferredPlayer`) keeping full backward compatibility.
 - **Public UI Polish:** Generalized labels (`Salud del Equipo`, universal placeholders) and removed personal paths and heavy `QtWebEngine` dependencies so KStage installs cleanly on any KDE Plasma 6 distribution.

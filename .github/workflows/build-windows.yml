@@ -1,0 +1,47 @@
+name: Build KStage for Windows
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout KStage
+        uses: actions/checkout@v4
+
+      - name: Setup Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Windows dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r windows/requirements.txt pyinstaller
+
+      - name: Verify shared 44-pet catalog loader
+        run: |
+          python -c "import sys; sys.path.insert(0, 'windows'); from pets_loader import get_pet_catalog; c = get_pet_catalog(); print('Loaded pets:', len(c)); assert len(c) >= 44"
+
+      - name: Build KStage-Windows.exe with PyInstaller
+        run: |
+          pyinstaller --noconfirm --clean --onefile --windowed --name KStage-Windows --paths windows --add-data "contents/ui/stages/pixelPets.js;." --hidden-import winrt.windows.media.control --hidden-import winrt.windows.storage.streams windows/main.py
+
+      - name: Upload Windows .exe artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: KStage-Windows-exe
+          path: dist/KStage-Windows.exe
+
+      - name: Attach KStage-Windows.exe to GitHub Release (on tag)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/KStage-Windows.exe

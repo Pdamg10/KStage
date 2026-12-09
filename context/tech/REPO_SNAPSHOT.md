@@ -4,8 +4,8 @@
 
 ## Workspace Status
 - **Path:** `/home/phame/Documentos/github/Widget`
-- **Widget / Pet Identity:** **KStage** (`org.pham.widget`, v0.7.0) · Companion **Kumo**
-- **Current Phase:** Phase 7 complete (Public Release Ready) — Universal MPRIS2 preferred-player settings, clean public UI labels, MIT `LICENSE`, `README.md`, `CHANGELOG.md`, 1-command `install.sh`, and validated `scripts/build-plasmoid.sh` producing a clean 52 KB `.plasmoid` package (`dist/org.pham.widget-v0.7.0.plasmoid`).
+- **Widget / Pet Identity:** **KStage** (`org.pham.widget`, v0.8.0) · Companion **Kumo** · **KDE Plasma 6 + Windows 10/11**
+- **Current Phase:** Phase 8 complete — Cross-platform release! Added native lightweight **Windows 10/11 Edition (`windows/`)** in PyQt6 sharing all 44 pixel-art characters directly from `contents/ui/stages/pixelPets.js` with full feature parity (all-text colors, psutil vitals, Windows SMTC music, 1:1 pixel expressions, `Idle = 0 FPS` physics, System Tray, autostart) + automated GitHub Actions `.exe` builder (`.github/workflows/build-windows.yml`).
 
 ## Current File Inventory
 
@@ -31,6 +31,13 @@
 - `contents/ui/config/configHealth.qml` — Native `KCM.SimpleKCM` settings page for health visibility mode, metric toggles, polling/peek intervals, and warning thresholds.
 - `contents/ui/config/configStage.qml` — Native `KCM.SimpleKCM` settings page for stage mode (`none`, `pet`, `media`), Kumo/pixel-art pet customization with category filter & live preview, and Media single-file/folder pickers.
 - `contents/ui/config/configMusic.qml` — Native `KCM.SimpleKCM` settings page for MPRIS2 player priority, auto-visibility mode, and album cover toggle.
+
+### Windows 10/11 Edition (`windows/` — PyQt6)
+- `windows/main.py` — Frameless transparent desktop widget (`WindowStaysOnBottomHint`), System Tray, hover `StageQuickBar`, smart minute-aligned clock, quiet health pill, SMTC music bar, and lazy stage host.
+- `windows/config_store.py` — Persistent JSON configuration (AppData/KStage on Windows) + Windows Startup Registry autostart toggle.
+- `windows/pets_loader.py` — Zero-duplication parser loading all 44 characters directly from `contents/ui/stages/pixelPets.js`.
+- `windows/pixel_pet_canvas.py` — Pure 1:1 `18×18` QPainter pixel-art renderer (18 expressions, zero mixels, zero ghost eyes) + Vector Kumo.
+- `windows/pet_stage.py`, `windows/media_stage.py`, `windows/health_monitor.py`, `windows/music_bridge.py`, `windows/config_dialog.py` — Full PyQt6 parity modules + `windows/requirements.txt`, `windows/build.bat`, and `.github/workflows/build-windows.yml`.
 
 ### AIEF L3 & Tooling
 - `AGENTS.md` — Root AI engineering guide and invariants.

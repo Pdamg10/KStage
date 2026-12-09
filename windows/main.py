@@ -1,0 +1,674 @@
+"""KStage for Windows — Lightweight transparent desktop widget (PyQt6).
+
+Full parity with KStage KDE Plasma 6: customizable clock/date, all-text color
+theming, quiet system vitals, Windows SMTC music bar, hover quick-switcher,
+lazy-loaded Media stage, and 44 pixel-art interactive desktop pets (Idle = 0 FPS).
+"""
+
+from __future__ import annotations
+
+import datetime
+import sys
+from typing import Any
+
+from PyQt6.QtCore import QPoint, QRectF, Qt, QTimer
+from PyQt6.QtGui import QAction, QColor, QFont, QIcon, QPainter, QPen, QPixmap
+from PyQt6.QtWidgets import (
+    QApplication,
+    QGraphicsDropShadowEffect,
+    QHBoxLayout,
+    QLabel,
+    QMenu,
+    QPushButton,
+    QSizeGrip,
+    QSystemTrayIcon,
+    QVBoxLayout,
+    QWidget,
+)
+
+from config_dialog import ConfigDialog
+from config_store import load_config, safe_hex, save_config, set_windows_autostart
+from health_monitor import HealthMonitor
+from media_stage import MediaStageWidget
+from music_bridge import MusicBridge
+from pet_stage import PetStageWidget
+from pixel_pet_canvas import draw_pixel_pet
+
+WEEKDAYS_ES = ["Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado", "Domingo"]
+MONTHS_ES = [
+    "enero", "febrero", "marzo", "abril", "mayo", "junio",
+    "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre",
+]
+MONTHS_SHORT_ES = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"]
+
+
+def _format_es_date(dt: datetime.datetime, fmt: str) -> str:
+    if fmt == "d 'de' MMMM":
+        return f"{dt.day} de {MONTHS_ES[dt.month - 1]}"
+    if fmt == "d 'de' MMMM 'de' yyyy":
+        return f"{dt.day} de {MONTHS_ES[dt.month - 1]} de {dt.year}"
+    if fmt == "d MMM yyyy":
+        return f"{dt.day} {MONTHS_SHORT_ES[dt.month - 1]} {dt.year}"
+    if fmt == "dd/MM/yyyy":
+        return dt.strftime("%d/%m/%Y")
+    if fmt == "yyyy-MM-dd":
+        return dt.strftime("%Y-%m-%d")
+    return f"{dt.day} de {MONTHS_ES[dt.month - 1]}"
+
+
+def _build_tray_icon(accent_hex: str = "#c4b5fd") -> QIcon:
+    pm = QPixmap(64, 64)
+    pm.fill(Qt.GlobalColor.transparent)
+    p = QPainter(pm)
+    draw_pixel_pet(p, QRectF(4, 4, 56, 56), "cat", "happy", False, True, 0, accent_hex)
+    p.end()
+    return QIcon(pm)
+
+
+class KStageWindow(QWidget):
+    def __init__(self) -> None:
+        super().__init__()
+        self.cfg: dict[str, Any] = load_config()
+        self._hovered: bool = False
+        self._dragging_window: bool = False
+        self._drag_offset: QPoint = QPoint()
+        self._periodic_peeking: bool = False
+        self._stage_widget: QWidget | None = None
+        self._active_stage_mode: str = ""
+        self._settings_dialog: ConfigDialog | None = None
+
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+        self.setMinimumSize(260, 180)
+        self.setMouseTracking(True)
+        self._apply_window_flags(initial=True)
+
+        # Core engines
+        self.health = HealthMonitor(self)
+        self.health.updated.connect(self._on_health_updated)
+        self.music = MusicBridge(self)
+        self.music.changed.connect(self._on_music_updated)
+
+        # Layout
+        self._root_layout = QVBoxLayout(self)
+        self._root_layout.setContentsMargins(14, 10, 14, 12)
+        self._root_layout.setSpacing(6)
+
+        # Quick-switcher bar (hover-only)
+        self._quick_bar = QWidget(self)
+        self._quick_bar.setVisible(False)
+        qb_row = QHBoxLayout(self._quick_bar)
+        qb_row.setContentsMargins(6, 2, 6, 2)
+        qb_row.setSpacing(4)
+        self._qb_buttons: dict[str, QPushButton] = {}
+        qb_row.addStretch(1)
+        for val, lbl in (("none", "🕒 Reloj"), ("pet", "🐾 Mascota"), ("media", "🎬 Media")):
+            b = QPushButton(lbl, self._quick_bar)
+            b.setCursor(Qt.CursorShape.PointingHandCursor)
+            b.clicked.connect(lambda _=False, m=val: self._switch_stage_mode(m))
+            self._qb_buttons[val] = b
+            qb_row.addWidget(b)
+        cfg_mini = QPushButton("⚙", self._quick_bar)
+        cfg_mini.setFixedWidth(26)
+        cfg_mini.setToolTip("Configurar KStage")
+        cfg_mini.setCursor(Qt.CursorShape.PointingHandCursor)
+        cfg_mini.clicked.connect(self.open_settings)
+        self._qb_cfg_btn = cfg_mini
+        qb_row.addWidget(cfg_mini)
+        qb_row.addStretch(1)
+        self._root_layout.addWidget(self._quick_bar, 0)
+
+        # Top stage slot (used when clockPosition == "bottom")
+        self._top_slot = QVBoxLayout()
+        self._top_slot.setContentsMargins(0, 0, 0, 0)
+        self._root_layout.addLayout(self._top_slot)
+
+        # Clock block
+        self._clock_box = QWidget(self)
+        clk_col = QVBoxLayout(self._clock_box)
+        clk_col.setContentsMargins(0, 0, 0, 0)
+        clk_col.setSpacing(2)
+
+        self._time_row = QHBoxLayout()
+        self._time_row.setContentsMargins(0, 0, 0, 0)
+        self._time_row.setSpacing(5)
+        self._time_label = QLabel("12:00", self._clock_box)
+        self._meridiem_label = QLabel("", self._clock_box)
+        self._time_row.addWidget(self._time_label)
+        self._time_row.addWidget(self._meridiem_label, 0, Qt.AlignmentFlag.AlignBottom)
+        clk_col.addLayout(self._time_row)
+
+        self._date_label = QLabel("", self._clock_box)
+        self._greeting_label = QLabel("", self._clock_box)
+        clk_col.addWidget(self._date_label)
+        clk_col.addWidget(self._greeting_label)
+        self._root_layout.addWidget(self._clock_box, 0)
+
+        # Quiet Health pill
+        self._health_pill = QLabel("", self)
+        self._health_pill.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._health_pill.setVisible(False)
+        self._root_layout.addWidget(self._health_pill, 0, Qt.AlignmentFlag.AlignHCenter)
+
+        # Mini Music Bar
+        self._music_bar = QWidget(self)
+        self._music_bar.setVisible(False)
+        mb_row = QHBoxLayout(self._music_bar)
+        mb_row.setContentsMargins(10, 6, 10, 6)
+        mb_row.setSpacing(8)
+        self._cover_label = QLabel("♪", self._music_bar)
+        self._cover_label.setFixedSize(36, 36)
+        self._cover_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        mb_text_col = QVBoxLayout()
+        mb_text_col.setContentsMargins(0, 0, 0, 0)
+        mb_text_col.setSpacing(1)
+        self._track_label = QLabel("", self._music_bar)
+        self._artist_label = QLabel("", self._music_bar)
+        mb_text_col.addWidget(self._track_label)
+        mb_text_col.addWidget(self._artist_label)
+        self._prev_trk_btn = QPushButton("⏮", self._music_bar)
+        self._play_trk_btn = QPushButton("⏯", self._music_bar)
+        self._next_trk_btn = QPushButton("⏭", self._music_bar)
+        for b in (self._prev_trk_btn, self._play_trk_btn, self._next_trk_btn):
+            b.setFixedSize(26, 26)
+            b.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._prev_trk_btn.clicked.connect(self.music.previous_track)
+        self._play_trk_btn.clicked.connect(self.music.toggle_play_pause)
+        self._next_trk_btn.clicked.connect(self.music.next_track)
+
+        mb_row.addWidget(self._cover_label)
+        mb_row.addLayout(mb_text_col, 1)
+        mb_row.addWidget(self._prev_trk_btn)
+        mb_row.addWidget(self._play_trk_btn)
+        mb_row.addWidget(self._next_trk_btn)
+        self._root_layout.addWidget(self._music_bar, 0)
+
+        # Bottom stage slot (default when clockPosition != "bottom")
+        self._bottom_slot = QVBoxLayout()
+        self._bottom_slot.setContentsMargins(0, 0, 0, 0)
+        self._root_layout.addLayout(self._bottom_slot, 1)
+
+        # Subtle bottom-right resize grip (visible ONLY when hovered & unlocked)
+        self._size_grip = QSizeGrip(self)
+        self._size_grip.setFixedSize(14, 14)
+        self._size_grip.setVisible(False)
+
+        # Smart minute-aligned clock timer
+        self._clock_timer = QTimer(self)
+        self._clock_timer.setSingleShot(True)
+        self._clock_timer.timeout.connect(self._tick_clock)
+
+        # Periodic health peek timers
+        self._peek_interval_timer = QTimer(self)
+        self._peek_interval_timer.timeout.connect(self._trigger_health_peek)
+        self._peek_hide_timer = QTimer(self)
+        self._peek_hide_timer.setSingleShot(True)
+        self._peek_hide_timer.timeout.connect(self._hide_health_peek)
+
+        # System Tray
+        self._tray = QSystemTrayIcon(_build_tray_icon(self.cfg["accentColor"]), self)
+        self._tray.setToolTip("KStage — Desktop Widget")
+        self._rebuild_tray_menu()
+        self._tray.show()
+
+        # Restore saved geometry & apply config
+        self.resize(int(self.cfg["winWidth"]), int(self.cfg["winHeight"]))
+        if int(self.cfg["winX"]) >= 0 and int(self.cfg["winY"]) >= 0:
+            self.move(int(self.cfg["winX"]), int(self.cfg["winY"]))
+        self.apply_config(self.cfg, persist=False)
+        QTimer.singleShot(900, lambda: self._trigger_health_peek(6000))
+
+    def _apply_window_flags(self, initial: bool = False) -> None:
+        flags = Qt.WindowType.FramelessWindowHint | Qt.WindowType.Tool
+        if self.cfg.get("stayOnBottom", True):
+            flags |= Qt.WindowType.WindowStaysOnBottomHint
+        self.setWindowFlags(flags)
+        if not initial:
+            self.show()
+
+    def _rebuild_tray_menu(self) -> None:
+        menu = QMenu()
+        act_cfg = QAction("⚙ Configurar KStage...", self)
+        act_cfg.triggered.connect(self.open_settings)
+        menu.addAction(act_cfg)
+
+        mode_menu = menu.addMenu("Modo del escenario")
+        for val, lbl in (("none", "🕒 Solo reloj"), ("pet", "🐾 Mascota interactiva"), ("media", "🎬 Media")):
+            a = QAction(lbl, self)
+            a.setCheckable(True)
+            a.setChecked(self.cfg.get("stageMode") == val)
+            a.triggered.connect(lambda _=False, m=val: self._switch_stage_mode(m))
+            mode_menu.addAction(a)
+
+        act_lock = QAction("Bloquear posición", self)
+        act_lock.setCheckable(True)
+        act_lock.setChecked(bool(self.cfg.get("locked", False)))
+        act_lock.triggered.connect(self._toggle_lock)
+        menu.addAction(act_lock)
+
+        menu.addSeparator()
+        act_quit = QAction("Salir de KStage", self)
+        act_quit.triggered.connect(self._quit_app)
+        menu.addAction(act_quit)
+        self._tray.setContextMenu(menu)
+
+    def _toggle_lock(self, checked: bool) -> None:
+        self.cfg["locked"] = bool(checked)
+        save_config(self.cfg)
+        self._size_grip.setVisible(self._hovered and not self.cfg["locked"])
+        self._rebuild_tray_menu()
+
+    def _switch_stage_mode(self, mode: str) -> None:
+        self.cfg["stageMode"] = mode
+        self.apply_config(self.cfg, persist=True)
+
+    def _colors(self) -> dict[str, str]:
+        text = safe_hex(self.cfg.get("textColor", "#f8fafc"), "#f8fafc")
+        accent = safe_hex(self.cfg.get("accentColor", "#c4b5fd"), "#c4b5fd")
+        return {
+            "text": text,
+            "accent": accent,
+            "date": safe_hex(self.cfg.get("dateColor", ""), text),
+            "greeting": safe_hex(self.cfg.get("greetingColor", ""), accent),
+            "health": safe_hex(self.cfg.get("healthTextColor", ""), text),
+            "music": safe_hex(self.cfg.get("musicTextColor", ""), text),
+        }
+
+    def apply_config(self, new_cfg: dict[str, Any], persist: bool = True) -> None:
+        prev_bottom = bool(self.cfg.get("stayOnBottom", True))
+        prev_autostart = bool(self.cfg.get("startWithWindows", False))
+        self.cfg = dict(new_cfg)
+        if persist:
+            save_config(self.cfg)
+        if bool(self.cfg.get("stayOnBottom", True)) != prev_bottom:
+            self._apply_window_flags(initial=False)
+        if bool(self.cfg.get("startWithWindows", False)) != prev_autostart:
+            set_windows_autostart(bool(self.cfg.get("startWithWindows", False)))
+
+        cols = self._colors()
+        self._tray.setIcon(_build_tray_icon(cols["accent"]))
+        self._style_quick_bar(cols)
+        self._style_clock(cols)
+        self._tick_clock()
+
+        # Health monitor
+        hmode = self.cfg.get("healthDisplayMode", "smart")
+        self.health.configure(
+            enabled=hmode != "off",
+            poll_seconds=int(self.cfg.get("healthPollSeconds", 6)),
+            temp_threshold=int(self.cfg.get("tempAlertThreshold", 78)),
+            cpu_threshold=int(self.cfg.get("cpuAlertThreshold", 85)),
+            ram_threshold=int(self.cfg.get("ramAlertThreshold", 85)),
+            battery_threshold=int(self.cfg.get("batteryAlertThreshold", 20)),
+        )
+        if hmode == "smart" and int(self.cfg.get("healthPeekMinutes", 10)) > 0:
+            self._peek_interval_timer.start(max(1, int(self.cfg["healthPeekMinutes"])) * 60000)
+        else:
+            self._peek_interval_timer.stop()
+            self._periodic_peeking = False
+        self._refresh_health_ui()
+
+        # Music bridge
+        self.music.configure(
+            self.cfg.get("musicPlayerMode", "any"),
+            self.cfg.get("musicPreferredPlayer", ""),
+        )
+        self._refresh_music_ui()
+
+        # Lazy stage instantiation (0 MB for inactive stages!)
+        self._sync_stage_loader(cols)
+        self._rebuild_tray_menu()
+        self.update()
+
+    def _style_quick_bar(self, cols: dict[str, str]) -> None:
+        active = self.cfg.get("stageMode", "none")
+        ac = QColor(cols["accent"])
+        for val, btn in self._qb_buttons.items():
+            sel = val == active
+            bg = f"rgba({ac.red()},{ac.green()},{ac.blue()},85)" if sel else "rgba(15,18,33,185)"
+            bd = f"1px solid {cols['accent']}" if sel else "1px solid rgba(255,255,255,35)"
+            btn.setStyleSheet(
+                f"QPushButton {{ color: {cols['music']}; background: {bg}; border: {bd}; "
+                f"border-radius: 10px; padding: 2px 8px; font-size: 11px; }}"
+                f"QPushButton:hover {{ border-color: {cols['accent']}; }}"
+            )
+        self._qb_cfg_btn.setStyleSheet(
+            f"QPushButton {{ color: {cols['music']}; background: rgba(15,18,33,185); "
+            f"border: 1px solid rgba(255,255,255,35); border-radius: 10px; padding: 2px 4px; font-size: 11px; }}"
+            f"QPushButton:hover {{ border-color: {cols['accent']}; }}"
+        )
+
+    def _apply_shadow(self, widget: QWidget, enabled: bool) -> None:
+        if enabled:
+            eff = QGraphicsDropShadowEffect(widget)
+            eff.setBlurRadius(8)
+            eff.setOffset(0, 2)
+            eff.setColor(QColor(0, 0, 0, 150))
+            widget.setGraphicsEffect(eff)
+        else:
+            widget.setGraphicsEffect(None)
+
+    def _style_clock(self, cols: dict[str, str]) -> None:
+        show = bool(self.cfg.get("showClock", True))
+        self._clock_box.setVisible(show)
+        if not show:
+            return
+
+        wmap = {
+            "light": QFont.Weight.Light,
+            "normal": QFont.Weight.Normal,
+            "demibold": QFont.Weight.DemiBold,
+            "bold": QFont.Weight.Bold,
+        }
+        tf = QFont(self.cfg.get("clockFontFamily") or "Segoe UI")
+        tf.setPointSize(int(self.cfg.get("clockFontSize", 48)))
+        tf.setWeight(wmap.get(self.cfg.get("fontWeight", "light"), QFont.Weight.Light))
+        self._time_label.setFont(tf)
+        self._time_label.setStyleSheet(f"color: {cols['text']};")
+
+        mf = QFont(self.cfg.get("clockFontFamily") or "Segoe UI")
+        mf.setPointSize(max(10, int(int(self.cfg.get("clockFontSize", 48)) * 0.24)))
+        mf.setWeight(QFont.Weight.DemiBold)
+        self._meridiem_label.setFont(mf)
+        self._meridiem_label.setStyleSheet(f"color: {cols['greeting']}; padding-bottom: 6px;")
+
+        ui_fam = self.cfg.get("uiFontFamily") or self.cfg.get("clockFontFamily") or "Segoe UI"
+        df = QFont(ui_fam)
+        df.setPointSize(int(self.cfg.get("dateFontSize", 13)))
+        df.setWeight(QFont.Weight.Medium)
+        self._date_label.setFont(df)
+        self._date_label.setStyleSheet(f"color: {cols['date']};")
+
+        gf = QFont(ui_fam)
+        gf.setPointSize(max(10, int(self.cfg.get("dateFontSize", 13)) - 2))
+        self._greeting_label.setFont(gf)
+        self._greeting_label.setStyleSheet(f"color: {cols['greeting']};")
+
+        al = self.cfg.get("clockAlignment", "center")
+        qt_al = Qt.AlignmentFlag.AlignLeft if al == "left" else (Qt.AlignmentFlag.AlignRight if al == "right" else Qt.AlignmentFlag.AlignHCenter)
+        self._time_row.setAlignment(qt_al)
+        self._date_label.setAlignment(qt_al)
+        self._greeting_label.setAlignment(qt_al)
+
+        sh = bool(self.cfg.get("useTextShadow", True))
+        self._apply_shadow(self._time_label, sh)
+        self._apply_shadow(self._meridiem_label, sh)
+        self._apply_shadow(self._date_label, sh)
+        self._apply_shadow(self._greeting_label, sh)
+
+    def _tick_clock(self) -> None:
+        if not self.cfg.get("showClock", True):
+            self._clock_timer.stop()
+            return
+        now = datetime.datetime.now()
+        use_24 = bool(self.cfg.get("use24Hour", False))
+        show_s = bool(self.cfg.get("showSeconds", False))
+        if use_24:
+            self._time_label.setText(now.strftime("%H:%M:%S" if show_s else "%H:%M"))
+            self._meridiem_label.setVisible(False)
+        else:
+            h12 = now.hour % 12 or 12
+            self._time_label.setText(f"{h12}:{now.minute:02d}:{now.second:02d}" if show_s else f"{h12}:{now.minute:02d}")
+            self._meridiem_label.setText("PM" if now.hour >= 12 else "AM")
+            self._meridiem_label.setVisible(True)
+
+        parts: list[str] = []
+        if self.cfg.get("showWeekday", True):
+            parts.append(WEEKDAYS_ES[now.weekday()])
+        if self.cfg.get("showDate", True):
+            parts.append(_format_es_date(now, self.cfg.get("dateFormat", "d 'de' MMMM")))
+        date_str = " · ".join(parts)
+        self._date_label.setText(date_str)
+        self._date_label.setVisible(bool(date_str))
+
+        greet = (self.cfg.get("greetingText") or "").strip()
+        self._greeting_label.setText(greet)
+        self._greeting_label.setVisible(bool(greet))
+
+        # Exact boundary alignment (zero wasted ticks!)
+        if show_s:
+            ms = max(50, 1000 - now.microsecond // 1000 + 15)
+        else:
+            ms = max(250, (60 - now.second) * 1000 - now.microsecond // 1000 + 40)
+        self._clock_timer.start(ms)
+
+    def _trigger_health_peek(self, duration_ms: int | None = None) -> None:
+        if self.cfg.get("healthDisplayMode") != "smart" or not self.health.enabled:
+            return
+        self._periodic_peeking = True
+        self._refresh_health_ui()
+        dur = duration_ms if duration_ms is not None else max(3, int(self.cfg.get("healthPeekSeconds", 8))) * 1000
+        self._peek_hide_timer.start(dur)
+
+    def _hide_health_peek(self) -> None:
+        self._periodic_peeking = False
+        self._refresh_health_ui()
+
+    def _on_health_updated(self) -> None:
+        self._refresh_health_ui()
+        if isinstance(self._stage_widget, PetStageWidget):
+            self._stage_widget.set_live_signals(self.health.mood_state, self.health.cpu_temp_c, self.music.is_playing)
+        elif isinstance(self._stage_widget, MediaStageWidget):
+            self._stage_widget.set_on_battery(self.health.on_battery)
+
+    def _refresh_health_ui(self) -> None:
+        mode = self.cfg.get("healthDisplayMode", "smart")
+        show = False
+        if mode != "off" and self.health.enabled:
+            if mode == "subtle" or self.health.has_alert or self._hovered:
+                show = True
+            elif mode == "smart" and self._periodic_peeking:
+                show = True
+
+        items: list[str] = []
+        if self.cfg.get("showCpu", True) and self.health.cpu_percent >= 0:
+            items.append(f"CPU {self.health.cpu_percent}%")
+        if self.cfg.get("showRam", True) and self.health.ram_percent >= 0:
+            items.append(f"RAM {self.health.ram_percent}%")
+        if self.cfg.get("showTemp", True) and self.health.cpu_temp_c >= 0:
+            items.append(f"TEMP {self.health.cpu_temp_c}°C")
+        if self.cfg.get("showBattery", True) and self.health.has_battery and self.health.battery_percent >= 0:
+            bolt = "⚡" if self.health.is_charging else ""
+            items.append(f"BAT{bolt} {self.health.battery_percent}%")
+
+        if not show or not items:
+            self._health_pill.setVisible(False)
+            return
+
+        cols = self._colors()
+        bg = "rgba(62, 20, 28, 170)" if self.health.has_alert else "rgba(15, 18, 31, 145)"
+        border = "#fca5a5" if self.health.has_alert else cols["accent"]
+        self._health_pill.setText("  ·  ".join(items))
+        self._health_pill.setStyleSheet(
+            f"color: {cols['health']}; background: {bg}; border: 1px solid {border}; "
+            f"border-radius: 11px; padding: 3px 12px; font-size: 11px; font-weight: 500;"
+        )
+        self._health_pill.setVisible(True)
+
+    def _on_music_updated(self) -> None:
+        self._refresh_music_ui()
+        if isinstance(self._stage_widget, PetStageWidget):
+            self._stage_widget.set_live_signals(self.health.mood_state, self.health.cpu_temp_c, self.music.is_playing)
+
+    def _refresh_music_ui(self) -> None:
+        vis = self.cfg.get("musicVisibility", "active")
+        show = False
+        if self.music.has_player:
+            if vis == "always":
+                show = True
+            elif vis == "active":
+                show = bool(self.music.track) or self.music.is_playing or self.music.is_paused
+            else:
+                show = self.music.is_playing or (self._hovered and self.music.is_paused and bool(self.music.track))
+
+        self._music_bar.setVisible(show)
+        if not show:
+            return
+
+        cols = self._colors()
+        self._music_bar.setStyleSheet(
+            f"QWidget {{ background: rgba(15, 18, 31, 155); border: 1px solid {cols['accent']}; border-radius: 13px; }}"
+            f"QLabel {{ border: none; background: transparent; color: {cols['music']}; }}"
+            f"QPushButton {{ color: {cols['music']}; background: rgba(255,255,255,20); border: none; border-radius: 12px; }}"
+            f"QPushButton:hover {{ background: rgba(196,181,253,85); }}"
+        )
+        self._track_label.setText(self.music.track or self.music.identity or "Música")
+        self._artist_label.setText(self.music.artist or ("Reproduciendo" if self.music.is_playing else "En pausa"))
+        self._play_trk_btn.setText("⏸" if self.music.is_playing else "▶")
+
+        show_art = bool(self.cfg.get("musicShowAlbumArt", True))
+        self._cover_label.setVisible(show_art)
+        if show_art:
+            if self.music.cover_pixmap is not None and not self.music.cover_pixmap.isNull():
+                self._cover_label.setPixmap(
+                    self.music.cover_pixmap.scaled(36, 36, Qt.AspectRatioMode.KeepAspectRatioByExpanding, Qt.TransformationMode.SmoothTransformation)
+                )
+            else:
+                self._cover_label.setPixmap(QPixmap())
+                self._cover_label.setText("♪")
+
+    def _sync_stage_loader(self, cols: dict[str, str]) -> None:
+        want = self.cfg.get("stageMode", "pet")
+        pos = self.cfg.get("clockPosition", "top")
+        target_slot = self._top_slot if pos == "bottom" else self._bottom_slot
+        other_slot = self._bottom_slot if pos == "bottom" else self._top_slot
+
+        if want != self._active_stage_mode:
+            if self._stage_widget is not None:
+                if isinstance(self._stage_widget, MediaStageWidget):
+                    self._stage_widget.cleanup()
+                self._stage_widget.setParent(None)
+                self._stage_widget.deleteLater()
+                self._stage_widget = None
+            self._active_stage_mode = want
+            if want == "pet":
+                self._stage_widget = PetStageWidget(self)
+            elif want == "media":
+                self._stage_widget = MediaStageWidget(self)
+
+        if self._stage_widget is not None:
+            if other_slot.indexOf(self._stage_widget) >= 0:
+                other_slot.removeWidget(self._stage_widget)
+            if target_slot.indexOf(self._stage_widget) < 0:
+                target_slot.addWidget(self._stage_widget, 1)
+
+            if isinstance(self._stage_widget, PetStageWidget):
+                self._stage_widget.apply_config(self.cfg, cols["music"], cols["accent"])
+                self._stage_widget.set_live_signals(self.health.mood_state, self.health.cpu_temp_c, self.music.is_playing)
+            elif isinstance(self._stage_widget, MediaStageWidget):
+                self._stage_widget.apply_config(self.cfg, cols["music"], cols["accent"], self.health.on_battery)
+
+    def open_settings(self) -> None:
+        if self._settings_dialog is not None and self._settings_dialog.isVisible():
+            self._settings_dialog.raise_()
+            self._settings_dialog.activateWindow()
+            return
+        dlg = ConfigDialog(self.cfg, None)
+        dlg.config_applied.connect(lambda c: self.apply_config(c, persist=True))
+        self._settings_dialog = dlg
+        dlg.show()
+
+    def _quit_app(self) -> None:
+        self.cfg["winX"] = self.x()
+        self.cfg["winY"] = self.y()
+        self.cfg["winWidth"] = self.width()
+        self.cfg["winHeight"] = self.height()
+        save_config(self.cfg)
+        if isinstance(self._stage_widget, MediaStageWidget):
+            self._stage_widget.cleanup()
+        self._tray.hide()
+        QApplication.quit()
+
+    def contextMenuEvent(self, event) -> None:
+        menu = QMenu(self)
+        act_cfg = menu.addAction("⚙ Configurar KStage...")
+        act_lock = menu.addAction("🔒 Desbloquear posición" if self.cfg.get("locked") else "🔒 Bloquear posición")
+        menu.addSeparator()
+        act_quit = menu.addAction("Salir")
+        chosen = menu.exec(event.globalPos())
+        if chosen == act_cfg:
+            self.open_settings()
+        elif chosen == act_lock:
+            self._toggle_lock(not bool(self.cfg.get("locked")))
+        elif chosen == act_quit:
+            self._quit_app()
+
+    def enterEvent(self, event) -> None:
+        self._hovered = True
+        if self.cfg.get("showQuickBar", True):
+            self._quick_bar.setVisible(True)
+        self._size_grip.setVisible(not bool(self.cfg.get("locked", False)))
+        self._refresh_health_ui()
+        self._refresh_music_ui()
+        super().enterEvent(event)
+
+    def leaveEvent(self, event) -> None:
+        self._hovered = False
+        self._quick_bar.setVisible(False)
+        self._size_grip.setVisible(False)
+        self._refresh_health_ui()
+        self._refresh_music_ui()
+        super().leaveEvent(event)
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        self._size_grip.move(self.width() - 16, self.height() - 16)
+        self.cfg["winWidth"] = self.width()
+        self.cfg["winHeight"] = self.height()
+
+    def mousePressEvent(self, event) -> None:
+        if event.button() == Qt.MouseButton.LeftButton and not self.cfg.get("locked", False):
+            self._dragging_window = True
+            self._drag_offset = event.globalPosition().toPoint() - self.frameGeometry().topLeft()
+            event.accept()
+            return
+        super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event) -> None:
+        if self._dragging_window:
+            self.move(event.globalPosition().toPoint() - self._drag_offset)
+            event.accept()
+            return
+        super().mouseMoveEvent(event)
+
+    def mouseReleaseEvent(self, event) -> None:
+        if self._dragging_window:
+            self._dragging_window = False
+            self.cfg["winX"] = self.x()
+            self.cfg["winY"] = self.y()
+            save_config(self.cfg)
+            event.accept()
+            return
+        super().mouseReleaseEvent(event)
+
+    def paintEvent(self, _event) -> None:
+        style = self.cfg.get("backdropStyle", "none")
+        if style == "none":
+            return
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        op = float(self.cfg.get("backdropOpacity", 0.34))
+        rad = float(self.cfg.get("cornerRadius", 22))
+        cols = self._colors()
+        ac = QColor(cols["accent"])
+        if style == "glass":
+            painter.setBrush(QColor(20, 23, 36, int(255 * op)))
+            painter.setPen(QPen(QColor(ac.red(), ac.green(), ac.blue(), 75), 1.0))
+        else:
+            painter.setBrush(QColor(10, 12, 20, int(255 * min(0.85, op + 0.14))))
+            painter.setPen(Qt.PenStyle.NoPen)
+        painter.drawRoundedRect(QRectF(1, 1, self.width() - 2, self.height() - 2), rad, rad)
+        painter.end()
+
+
+def main() -> int:
+    app = QApplication(sys.argv)
+    app.setApplicationName("KStage")
+    app.setQuitOnLastWindowClosed(False)
+
+    win = KStageWindow()
+    win.show()
+    return app.exec()
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -2,8 +2,8 @@ name: kstage
 display_name: KStage
 pet_name: Kumo
 plugin_id: org.pham.widget
-version: 0.7.0
-status: phase-7-public-release-ready
+version: 0.8.0
+status: phase-8-cross-platform-kde-and-windows
 aief:
   level: L3
   locale: en
@@ -109,6 +109,23 @@ architecture:
         - install.sh
         - scripts/build-plasmoid.sh
       purpose: Public KDE Store & GitHub release readiness — universal MPRIS2 preferred-player config, MIT license, user/contributor docs, 1-command installer, and clean 52 KB .plasmoid packaging script.
+    - name: windows-desktop-port
+      phase: 8
+      status: implemented
+      files:
+        - windows/main.py
+        - windows/config_store.py
+        - windows/pets_loader.py
+        - windows/health_monitor.py
+        - windows/music_bridge.py
+        - windows/pixel_pet_canvas.py
+        - windows/pet_stage.py
+        - windows/media_stage.py
+        - windows/config_dialog.py
+        - windows/requirements.txt
+        - windows/build.bat
+        - .github/workflows/build-windows.yml
+      purpose: Lightweight PyQt6 Windows 10/11 desktop edition with full feature parity (transparent desktop window, System Tray, Windows Startup Registry, psutil vitals, Windows SMTC music bridge, zero-duplication 44-pet loader reading pixelPets.js, 1:1 pixel-art expressions, Idle=0 FPS physics, lazy Media stage, and automated GitHub Actions PyInstaller .exe releases).
 commands:
   qml_lint: qmllint -I /usr/lib/qt6/qml contents/ui/main.qml contents/ui/components/CoreClock.qml contents/ui/components/HealthEngine.qml contents/ui/components/HealthStrip.qml contents/ui/components/MusicBridge.qml contents/ui/components/MusicBar.qml contents/ui/components/PixelPetCanvas.qml contents/ui/components/StageQuickBar.qml contents/ui/stages/MediaStage.qml contents/ui/stages/PetStage.qml contents/ui/config/configClock.qml contents/ui/config/configAppearance.qml contents/ui/config/configHealth.qml contents/ui/config/configStage.qml contents/ui/config/configMusic.qml contents/config/config.qml
   build_plasmoid: ./scripts/build-plasmoid.sh

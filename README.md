@@ -1,6 +1,6 @@
-# KStage — Interactive Desktop Widget for KDE Plasma 6
+# KStage — Interactive Desktop Widget (KDE Plasma 6 & Windows)
 
-**KStage** (`org.pham.widget`) es un widget de escritorio transparente, modular y ultra-ligero para **KDE Plasma 6 (Wayland & X11)**. Combina reloj y fecha totalmente personalizables, telemetría discreta del equipo, controles nativos de música MPRIS2 y un escenario interactivo *lazy-loaded* que alterna en 1 clic entre una **mascota pixel-art interactiva (44 personajes)** o un **reproductor multimedia (imágenes, GIFs, WebP y videos)**.
+**KStage** (`org.pham.widget`) es un widget de escritorio transparente, modular y ultra-ligero disponible para **KDE Plasma 6 (Wayland & X11)** y **Windows 10/11 (PyQt6)**. Combina reloj y fecha totalmente personalizables, telemetría discreta del equipo, controles nativos de música (MPRIS2 en Linux / SMTC en Windows) y un escenario interactivo *lazy-loaded* que alterna en 1 clic entre una **mascota pixel-art interactiva (44 personajes)** o un **reproductor multimedia (imágenes, GIFs, WebP y videos)**.
 
 Diseñado bajo el principio **`Idle = 0 FPS`**: solo el módulo activo vive en memoria (`Loader`), y cuando nada se mueve el consumo de CPU/GPU tiende a cero.
 
@@ -46,7 +46,7 @@ Diseñado bajo el principio **`Idle = 0 FPS`**: solo el módulo activo vive en m
 
 ---
 
-## Instalación
+## Instalación en KDE Plasma 6 (Linux)
 
 ### Opción 1 — Instalación en 1 comando (desde el repositorio)
 ```bash
@@ -55,7 +55,7 @@ Diseñado bajo el principio **`Idle = 0 FPS`**: solo el módulo activo vive en m
 
 ### Opción 2 — Desde un archivo `.plasmoid` descargado
 ```bash
-kpackagetool6 -t Plasma/Applet -i org.pham.widget-v0.7.0.plasmoid
+kpackagetool6 -t Plasma/Applet -i org.pham.widget-v0.8.0.plasmoid
 ```
 *(Si ya tenías una versión anterior, usa `-u` en lugar de `-i`.)*
 
@@ -63,6 +63,27 @@ kpackagetool6 -t Plasma/Applet -i org.pham.widget-v0.7.0.plasmoid
 1. Clic derecho en el escritorio → **Entrar en modo de edición** → **Añadir o gestionar elementos gráficos**.
 2. Pulsa **Obtener nuevos… → Instalar elemento gráfico desde archivo local…** y selecciona el archivo `.plasmoid`.
 3. Arrastra **KStage** a tu escritorio y ajústalo al tamaño que quieras.
+
+---
+
+## Instalación en Windows 10 / 11
+
+### Opción 1 — Ejecutable directo (sin instalar Python)
+1. Descarga **`KStage-Windows.exe`** desde la sección [**Releases**](https://github.com/Pdamg10/KStage/releases).
+2. Haz doble clic en `KStage-Windows.exe`: aparece transparente en tu escritorio y con un icono en la bandeja del sistema (System Tray).
+3. Haz **clic derecho** sobre el widget o el icono de la bandeja para **Configurar**, **Bloquear posición** o activar **Iniciar con Windows**.
+
+### Opción 2 — Ejecutar o compilar desde el código fuente
+```bat
+cd windows
+pip install -r requirements.txt
+python main.py
+```
+Para compilar tu propio `.exe` local en Windows:
+```bat
+windows\build.bat
+```
+*(El ejecutable se compila también automáticamente en GitHub Actions mediante `.github/workflows/build-windows.yml` en cada release `v*`.)*
 
 ### Probar aislado antes de añadirlo al escritorio
 ```bash
