@@ -82,7 +82,10 @@ Window {
     height: isFullScreenCanvas ? availH : compactH
     color: "transparent"
     visible: petStage.initializedPos
-    flags: Qt.FramelessWindowHint | Qt.Tool | Qt.WindowDoesNotAcceptFocus
+    // On Wayland, omit Qt.Tool (which marks window.utility=true and triggers KWin/HyprKwin/AnimatedTiling resize-zoom effects!)
+    flags: petWin.isWayland
+        ? (Qt.FramelessWindowHint | Qt.WindowDoesNotAcceptFocus)
+        : (Qt.FramelessWindowHint | Qt.Tool | Qt.WindowDoesNotAcceptFocus)
 
     // X11-only positioning (NEVER bind Window.x/y on Wayland so Qt doesn't fight LayerShell margins)
     Binding {
@@ -104,7 +107,8 @@ Window {
     LayerShell.Window.exclusionZone: 0
     LayerShell.Window.keyboardInteractivity: LayerShell.Window.KeyboardInteractivityNone
     LayerShell.Window.activateOnShow: false
-    LayerShell.Window.scope: "kstage-free-pet"
+    // Use KWin-recognized non-managed scopes so KWin/AnimatedTiling/HyprKwin NEVER stretch-zoom the surface on resize!
+    LayerShell.Window.scope: petWin.alwaysOnTop ? "on-screen-display" : "desktop"
     LayerShell.Window.margins.left: isFullScreenCanvas ? 0 : liveCompactOriginX
     LayerShell.Window.margins.bottom: 0
 
