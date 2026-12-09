@@ -72,6 +72,8 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "petReactToHealth": True,
     "petReactToMusic": True,
     "petShowBubbles": True,
+    "petFreeRoam": True,
+    "petAlwaysOnTop": True,
     "mediaSourceType": "file",  # file | folder
     "mediaFilePath": "",
     "mediaFolderPath": "",

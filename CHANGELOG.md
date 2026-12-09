@@ -1,5 +1,11 @@
 # Changelog — KStage (`org.pham.widget`)
 
+## v0.9.0 — Full-Screen Free-Roaming Pet (KDE Plasma 6 Wayland/X11 + Windows)
+- **Independent Free-Roaming Pet Window (`contents/ui/stages/FreePetWindow.qml` & `windows/free_pet_window.py`):** The pet now roams, jumps, and can be grabbed and tossed freely across the **entire screen** without enlarging the clock widget!
+  - Uses native `org.kde.layershell` (`LayerShell.Window`) on KDE Plasma 6 Wayland (with automatic X11 fallback) and a transparent click-through-outside frameless window on Windows 10/11 (multi-monitor aware).
+  - Bounces off real screen edges and lands directly above your taskbar/panel (`desktopAvailableHeight` / `availableGeometry`).
+  - Adds **Mascota libre por toda la pantalla** (`petFreeRoam`, enabled by default) and **Siempre visible encima de ventanas** (`petAlwaysOnTop`) toggles in both KDE and Windows settings; disabling free-roam cleanly docks the pet back inside the widget box.
+
 ## v0.8.0 — Windows Desktop Edition (`windows/` + Automated `.exe` CI)
 - **Native Windows 10/11 Port (`windows/`):** Lightweight PyQt6 frameless transparent desktop widget (`WindowStaysOnBottomHint` + System Tray + lock/move/resize + optional Windows Startup Registry integration).
 - **Zero-Duplication Shared Catalog:** `windows/pets_loader.py` loads all **44 pixel-art characters** directly from `contents/ui/stages/pixelPets.js`.

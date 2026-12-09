@@ -14,6 +14,13 @@ Item {
     property bool reactToMusic: true
     property bool showBubbles: true
 
+    // Free-roam screen mode: petX/petY live in full-screen coordinates while visualX/visualY position inside the floating window
+    property bool freeMode: false
+    property real worldWidth: width
+    property real worldHeight: height
+    property real windowOriginX: 0
+    property real windowOriginY: 0
+
     // Live signals from HealthEngine & MusicBridge
     property string healthMood: "calm" // "calm" | "charging" | "heavy" | "hot" | "low_battery"
     property int healthTempC: -1
@@ -52,15 +59,21 @@ Item {
     property double lastPokeMs: 0
     property int lookStepsRemaining: 0
 
-    // Auto-fit pet size if desktop widget box is compact so Kumo is ALWAYS visible
-    readonly property real effectivePetSize: height > 0
-        ? Math.max(44, Math.min(petSize, height - 10))
-        : petSize
+    // Auto-fit pet size if desktop widget box is compact so pet is ALWAYS visible
+    readonly property real effectivePetSize: freeMode
+        ? Math.max(48, Math.min(180, petSize))
+        : (height > 0 ? Math.max(44, Math.min(petSize, height - 10)) : petSize)
     readonly property bool isPixelAvatar: avatarMode !== "kumo" && avatarMode !== "custom"
 
-    readonly property real floorY: Math.max(0, height - effectivePetSize - 6)
-    readonly property real maxX: Math.max(0, width - effectivePetSize)
+    readonly property real stageWidth: freeMode ? Math.max(effectivePetSize + 40, worldWidth) : width
+    readonly property real stageHeight: freeMode ? Math.max(effectivePetSize + 40, worldHeight) : height
+    readonly property real floorY: Math.max(0, stageHeight - effectivePetSize - 6)
+    readonly property real maxX: Math.max(0, stageWidth - effectivePetSize)
     readonly property real altitude: Math.max(0, floorY - petY)
+
+    // Visual position inside this Item (equals petX/petY in widget mode; offset by floating window origin in freeMode)
+    readonly property real visualPetX: freeMode ? (petX - windowOriginX) : petX
+    readonly property real visualPetY: freeMode ? (petY - windowOriginY) : petY
 
     readonly property bool isGrooving: reactToMusic && musicPlaying && !isLifted && !isAirborne && reactionState === "none"
 
@@ -87,7 +100,7 @@ Item {
     }
 
     function ensureBounds() {
-        if (width <= 0 || height <= 0) return
+        if (stageWidth <= 0 || stageHeight <= 0) return
         if (!initializedPos) {
             petX = Math.round(maxX * 0.5)
             petY = floorY
@@ -257,17 +270,23 @@ Item {
     function startAutonomousStroll() {
         if (maxX <= 14 || isGrabbed || isLifted || isAirborne) return
 
-        // Pick a genuine destination across the stage so the pet explores the whole zone
-        let targetX = Math.random() * maxX
-        const minTravel = Math.min(maxX * 0.45, Math.max(28, maxX * 0.24))
-        if (Math.abs(targetX - petX) < minTravel) {
-            // Head toward whichever side has more open room
-            const spaceRight = maxX - petX
-            const spaceLeft = petX
-            if (spaceRight >= spaceLeft) {
-                targetX = Math.min(maxX, petX + minTravel + Math.random() * Math.max(10, spaceRight - minTravel))
-            } else {
-                targetX = Math.max(0, petX - minTravel - Math.random() * Math.max(10, spaceLeft - minTravel))
+        // In free-roam mode, pick engaging stroll distances across the screen (120..460px) so walks feel natural
+        let targetX
+        if (freeMode) {
+            const stride = 110 + Math.random() * Math.min(380, maxX * 0.35)
+            const goRight = (petX < 120) ? true : ((petX > maxX - 120) ? false : Math.random() < 0.5)
+            targetX = Math.max(0, Math.min(maxX, petX + (goRight ? stride : -stride)))
+        } else {
+            targetX = Math.random() * maxX
+            const minTravel = Math.min(maxX * 0.45, Math.max(28, maxX * 0.24))
+            if (Math.abs(targetX - petX) < minTravel) {
+                const spaceRight = maxX - petX
+                const spaceLeft = petX
+                if (spaceRight >= spaceLeft) {
+                    targetX = Math.min(maxX, petX + minTravel + Math.random() * Math.max(10, spaceRight - minTravel))
+                } else {
+                    targetX = Math.max(0, petX - minTravel - Math.random() * Math.max(10, spaceLeft - minTravel))
+                }
             }
         }
 
@@ -275,7 +294,7 @@ Item {
         if (dist < 10) return
 
         facingRight = targetX >= petX
-        wanderMoveAnim.duration = Math.max(580, Math.min(2300, Math.round(dist * 9.5)))
+        wanderMoveAnim.duration = Math.max(580, Math.min(3400, Math.round(dist * 8.5)))
         wanderMoveAnim.to = Math.round(targetX)
         wanderMoveAnim.restart()
         triggerSquash(1.07, 0.94)
@@ -297,6 +316,8 @@ Item {
 
     onWidthChanged: ensureBounds()
     onHeightChanged: ensureBounds()
+    onWorldWidthChanged: ensureBounds()
+    onWorldHeightChanged: ensureBounds()
     onPetSizeChanged: ensureBounds()
     Component.onCompleted: ensureBounds()
 
@@ -581,15 +602,16 @@ Item {
         onTriggered: root.bubbleText = ""
     }
 
-    // Soft elliptical floor shadow beneath Kumo (shrinks as Kumo rises!)
+    // Soft elliptical floor shadow beneath pet (hidden when far above the floor in free-roam mode)
     Rectangle {
         id: floorShadow
-        readonly property real heightFactor: Math.max(0.35, 1.0 - (root.altitude / Math.max(120, root.height)))
+        readonly property real heightFactor: Math.max(0.35, 1.0 - (root.altitude / Math.max(120, root.stageHeight * 0.35)))
+        visible: !root.freeMode || root.altitude < 48
         width: root.effectivePetSize * 0.68 * heightFactor
         height: Math.max(5, root.effectivePetSize * 0.13 * heightFactor)
         radius: height / 2
-        x: root.petX + (root.effectivePetSize - width) / 2
-        y: root.floorY + root.effectivePetSize - height * 0.45
+        x: root.visualPetX + (root.effectivePetSize - width) / 2
+        y: (root.freeMode ? (root.floorY - root.windowOriginY) : root.floorY) + root.effectivePetSize - height * 0.45
         color: Qt.rgba(0, 0, 0, 0.34 * heightFactor)
     }
 
@@ -601,8 +623,8 @@ Item {
         implicitWidth: bubbleLabel.implicitWidth + 16
         implicitHeight: bubbleLabel.implicitHeight + 8
         radius: root.isPixelAvatar ? 3 : Math.round(implicitHeight / 2)
-        x: Math.max(4, Math.min(root.width - width - 4, root.petX + (root.effectivePetSize - width) / 2))
-        y: Math.max(2, root.petY + root.grooveOffsetY + root.walkBobY - height - 6)
+        x: Math.max(4, Math.min(root.width - width - 4, root.visualPetX + (root.effectivePetSize - width) / 2))
+        y: Math.max(2, root.visualPetY + root.grooveOffsetY + root.walkBobY - height - 6)
         z: 10
         color: Qt.rgba(0.06, 0.07, 0.13, root.isPixelAvatar ? 0.88 : 0.78)
         border.width: root.isPixelAvatar ? 2 : 1
@@ -671,10 +693,10 @@ Item {
             z: 9
 
             x: Math.max(4, Math.min(root.width - width - 4,
-                root.petX + root.effectivePetSize * spawnOffsetX
+                root.visualPetX + root.effectivePetSize * spawnOffsetX
                 + targetDriftX * progress
                 + Math.sin(progress * Math.PI * 1.6) * swayAmp))
-            y: Math.max(2, root.petY + root.grooveOffsetY + root.walkBobY - 4 + targetDriftY * easedRise)
+            y: Math.max(2, root.visualPetY + root.grooveOffsetY + root.walkBobY - 4 + targetDriftY * easedRise)
 
             SequentialAnimation {
                 id: noteCycleAnim
@@ -731,8 +753,8 @@ Item {
         id: petActor
         width: root.effectivePetSize
         height: root.effectivePetSize
-        x: root.petX
-        y: root.petY + root.grooveOffsetY + root.walkBobY
+        x: root.visualPetX
+        y: root.visualPetY + root.grooveOffsetY + root.walkBobY
         z: 5
 
         transform: [
@@ -1206,8 +1228,8 @@ Item {
             acceptedButtons: Qt.LeftButton
             cursorShape: root.isLifted ? Qt.ClosedHandCursor : Qt.OpenHandCursor
 
-            property real startGlobalX: 0
-            property real startGlobalY: 0
+            property real grabLocalX: 0
+            property real grabLocalY: 0
             property real lastGlobalX: 0
             property real lastGlobalY: 0
             property double lastMoveMs: 0
@@ -1224,9 +1246,9 @@ Item {
                 root.vy = 0
                 movedDist = 0
 
+                grabLocalX = mouse.x
+                grabLocalY = mouse.y
                 const pt = mapToItem(root, mouse.x, mouse.y)
-                startGlobalX = pt.x
-                startGlobalY = pt.y
                 lastGlobalX = pt.x
                 lastGlobalY = pt.y
                 lastMoveMs = Date.now()
@@ -1234,9 +1256,20 @@ Item {
 
             onPositionChanged: function(mouse) {
                 if (!root.isGrabbed) return
-                const pt = mapToItem(root, mouse.x, mouse.y)
-                const dx = pt.x - lastGlobalX
-                const dy = pt.y - lastGlobalY
+                let dx = 0
+                let dy = 0
+                if (root.freeMode) {
+                    // In free-roam floating window mode, use pointer delta relative to grab anchor inside petActor
+                    // so moving the floating window under the cursor tracks smoothly without drift
+                    dx = mouse.x - grabLocalX
+                    dy = mouse.y - grabLocalY
+                } else {
+                    const pt = mapToItem(root, mouse.x, mouse.y)
+                    dx = pt.x - lastGlobalX
+                    dy = pt.y - lastGlobalY
+                    lastGlobalX = pt.x
+                    lastGlobalY = pt.y
+                }
                 movedDist += Math.hypot(dx, dy)
 
                 if (!root.isLifted && movedDist >= 6) {
@@ -1252,8 +1285,8 @@ Item {
                     const instVy = dy / dt
                     root.vx = root.vx * 0.45 + instVx * 0.55
                     root.vy = root.vy * 0.45 + instVy * 0.55
-                    root.vx = Math.max(-1100, Math.min(1100, root.vx))
-                    root.vy = Math.max(-1100, Math.min(900, root.vy))
+                    root.vx = Math.max(-1300, Math.min(1300, root.vx))
+                    root.vy = Math.max(-1300, Math.min(1000, root.vy))
 
                     root.petX = Math.max(0, Math.min(root.maxX, root.petX + dx))
                     root.petY = Math.max(0, Math.min(root.floorY, root.petY + dy))
@@ -1265,9 +1298,6 @@ Item {
                     root.liftTilt = Math.max(-24, Math.min(24, -root.vx * 0.028))
                     lastMoveMs = now
                 }
-
-                lastGlobalX = pt.x
-                lastGlobalY = pt.y
             }
 
             onReleased: {

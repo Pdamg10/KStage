@@ -22,7 +22,8 @@ Diseñado bajo el principio **`Idle = 0 FPS`**: solo el módulo activo vive en m
   - **Fantasía (8):** Gatito Bruja, Slime Mágico (hereda tu color de acento), Fénix Bebé, Fantasmita, Vivi (Mago Negro), Unicornio Bebé, Hadita Luminosa, Cofre Mímico.
   - **Cine y Series (6):** Grogu (Baby Yoda), Stitch, WALL·E, Tripulante (Among Us), Chimuelo (Toothless), Baymax.
   - Además: **Kumo** (espíritu nube vectorial nativo) o cualquier **imagen/GIF/WebP personalizado**.
-- **Física e interacción (`Idle = 0 FPS`):** arrastra para levantar y lanzar con gravedad y rebote, clic para **12 reacciones variadas**, clics rápidos para cosquillas, y paseo autónomo por toda la zona con salticos y **13 acciones espontáneas**.
+- **Libertad total en toda la pantalla (KDE Wayland/X11 & Windows):** la mascota vive en su propia ventana transparente independiente (`org.kde.layershell` en Plasma 6 / overlay frameless en Windows) para que puedas agarrarla, lanzarla y verla pasear por **todo tu monitor** (rebotando en los bordes reales y aterrizando sobre tu barra de tareas) sin tener que agrandar el widget del reloj. Opcionalmente puedes elegir si va siempre encima de ventanas o volver a meterla dentro de la caja del widget.
+- **Física e interacción (`Idle = 0 FPS`):** arrastra para levantar y lanzar con gravedad y rebote, clic para **12 reacciones variadas**, clics rápidos para cosquillas, y paseo autónomo por toda la pantalla con salticos y **13 acciones espontáneas**.
 - **18 expresiones faciales en pixel-art 1:1 puro** (cero *mixels*, contraste automático de ojos, burbuja retro): feliz, enamorada (`♥`), guiño (`;)`), lengüita (`:P`), gafas (`B)`), estrellitas, curiosa (`?`), sorprendida (`!?`), tímida (`///`), enojada, presumida, mareada, sueño (`zZz`), calor, carga alta y modo música con audífonos + **4 notas musicales flotantes**.
 
 ### Salud Discreta del Equipo
@@ -55,7 +56,7 @@ Diseñado bajo el principio **`Idle = 0 FPS`**: solo el módulo activo vive en m
 
 ### Opción 2 — Desde un archivo `.plasmoid` descargado
 ```bash
-kpackagetool6 -t Plasma/Applet -i org.pham.widget-v0.8.0.plasmoid
+kpackagetool6 -t Plasma/Applet -i org.pham.widget-v0.9.0.plasmoid
 ```
 *(Si ya tenías una versión anterior, usa `-u` en lugar de `-i`.)*
 

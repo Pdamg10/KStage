@@ -253,5 +253,13 @@
             <label>Display discreet floating reaction and status bubbles above Kumo.</label>
             <default>true</default>
         </entry>
+        <entry name="petFreeRoam" type="Bool">
+            <label>Let the pet roam and be dragged freely across the entire screen in an independent transparent overlay window without enlarging the clock widget.</label>
+            <default>true</default>
+        </entry>
+        <entry name="petAlwaysOnTop" type="Bool">
+            <label>Keep the free-roaming pet visible above open windows (off keeps it on the desktop layer).</label>
+            <default>true</default>
+        </entry>
     </group>
 </kcfg>

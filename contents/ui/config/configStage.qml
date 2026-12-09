@@ -21,6 +21,8 @@ KCM.SimpleKCM {
     property alias cfg_petReactToHealth: petHealthCheck.checked
     property alias cfg_petReactToMusic: petMusicCheck.checked
     property alias cfg_petShowBubbles: petBubblesCheck.checked
+    property alias cfg_petFreeRoam: petFreeRoamCheck.checked
+    property alias cfg_petAlwaysOnTop: petOnTopCheck.checked
 
     // Media settings
     property string cfg_mediaSourceType
@@ -308,6 +310,19 @@ KCM.SimpleKCM {
             visible: stagePage.isPetMode
             from: 52
             to: 180
+        }
+
+        CheckBox {
+            id: petFreeRoamCheck
+            Kirigami.FormData.label: "Libertad en pantalla:"
+            visible: stagePage.isPetMode
+            text: "Mascota libre por toda la pantalla (sin límite del tamaño del widget)"
+        }
+
+        CheckBox {
+            id: petOnTopCheck
+            visible: stagePage.isPetMode && petFreeRoamCheck.checked
+            text: "Mantener mascota siempre visible encima de las ventanas"
         }
 
         CheckBox {

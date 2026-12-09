@@ -28,6 +28,7 @@ from PyQt6.QtWidgets import (
 
 from config_dialog import ConfigDialog
 from config_store import load_config, safe_hex, save_config, set_windows_autostart
+from free_pet_window import FreePetWindow
 from health_monitor import HealthMonitor
 from media_stage import MediaStageWidget
 from music_bridge import MusicBridge
@@ -74,6 +75,7 @@ class KStageWindow(QWidget):
         self._drag_offset: QPoint = QPoint()
         self._periodic_peeking: bool = False
         self._stage_widget: QWidget | None = None
+        self._free_pet_window: FreePetWindow | None = None
         self._active_stage_mode: str = ""
         self._settings_dialog: ConfigDialog | None = None
 
@@ -445,6 +447,8 @@ class KStageWindow(QWidget):
 
     def _on_health_updated(self) -> None:
         self._refresh_health_ui()
+        if self._free_pet_window is not None:
+            self._free_pet_window.set_live_signals(self.health.mood_state, self.health.cpu_temp_c, self.music.is_playing)
         if isinstance(self._stage_widget, PetStageWidget):
             self._stage_widget.set_live_signals(self.health.mood_state, self.health.cpu_temp_c, self.music.is_playing)
         elif isinstance(self._stage_widget, MediaStageWidget):
@@ -486,6 +490,8 @@ class KStageWindow(QWidget):
 
     def _on_music_updated(self) -> None:
         self._refresh_music_ui()
+        if self._free_pet_window is not None:
+            self._free_pet_window.set_live_signals(self.health.mood_state, self.health.cpu_temp_c, self.music.is_playing)
         if isinstance(self._stage_widget, PetStageWidget):
             self._stage_widget.set_live_signals(self.health.mood_state, self.health.cpu_temp_c, self.music.is_playing)
 
@@ -526,23 +532,46 @@ class KStageWindow(QWidget):
                 self._cover_label.setPixmap(QPixmap())
                 self._cover_label.setText("♪")
 
+    def _dock_pet_to_widget(self) -> None:
+        self.cfg["petFreeRoam"] = False
+        self.apply_config(self.cfg, persist=True)
+
     def _sync_stage_loader(self, cols: dict[str, str]) -> None:
         want = self.cfg.get("stageMode", "pet")
+        free_roam = bool(self.cfg.get("petFreeRoam", True))
+        want_free_window = (want == "pet" and free_roam)
+        want_embedded = want if not want_free_window else "none"
         pos = self.cfg.get("clockPosition", "top")
         target_slot = self._top_slot if pos == "bottom" else self._bottom_slot
         other_slot = self._bottom_slot if pos == "bottom" else self._top_slot
 
-        if want != self._active_stage_mode:
+        # Manage independent free-roam pet window (0 MB when disabled)
+        if want_free_window:
+            if self._free_pet_window is None:
+                self._free_pet_window = FreePetWindow(bool(self.cfg.get("petAlwaysOnTop", True)))
+                self._free_pet_window.configure_requested.connect(self.open_settings)
+                self._free_pet_window.dock_to_widget_requested.connect(self._dock_pet_to_widget)
+                self._free_pet_window.quit_requested.connect(self._quit_app)
+                self._free_pet_window.show()
+            self._free_pet_window.apply_config(self.cfg, cols["music"], cols["accent"])
+            self._free_pet_window.set_live_signals(self.health.mood_state, self.health.cpu_temp_c, self.music.is_playing)
+        elif self._free_pet_window is not None:
+            self._free_pet_window.close()
+            self._free_pet_window.deleteLater()
+            self._free_pet_window = None
+
+        # Manage embedded stage widget inside main window
+        if want_embedded != self._active_stage_mode:
             if self._stage_widget is not None:
                 if isinstance(self._stage_widget, MediaStageWidget):
                     self._stage_widget.cleanup()
                 self._stage_widget.setParent(None)
                 self._stage_widget.deleteLater()
                 self._stage_widget = None
-            self._active_stage_mode = want
-            if want == "pet":
-                self._stage_widget = PetStageWidget(self)
-            elif want == "media":
+            self._active_stage_mode = want_embedded
+            if want_embedded == "pet":
+                self._stage_widget = PetStageWidget(self, free_mode=False)
+            elif want_embedded == "media":
                 self._stage_widget = MediaStageWidget(self)
 
         if self._stage_widget is not None:
@@ -573,6 +602,10 @@ class KStageWindow(QWidget):
         self.cfg["winWidth"] = self.width()
         self.cfg["winHeight"] = self.height()
         save_config(self.cfg)
+        if self._free_pet_window is not None:
+            self._free_pet_window.close()
+            self._free_pet_window.deleteLater()
+            self._free_pet_window = None
         if isinstance(self._stage_widget, MediaStageWidget):
             self._stage_widget.cleanup()
         self._tray.hide()

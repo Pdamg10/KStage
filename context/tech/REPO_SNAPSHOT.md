@@ -4,8 +4,8 @@
 
 ## Workspace Status
 - **Path:** `/home/phame/Documentos/github/Widget`
-- **Widget / Pet Identity:** **KStage** (`org.pham.widget`, v0.8.0) · Companion **Kumo** · **KDE Plasma 6 + Windows 10/11**
-- **Current Phase:** Phase 8 complete — Cross-platform release! Added native lightweight **Windows 10/11 Edition (`windows/`)** in PyQt6 sharing all 44 pixel-art characters directly from `contents/ui/stages/pixelPets.js` with full feature parity (all-text colors, psutil vitals, Windows SMTC music, 1:1 pixel expressions, `Idle = 0 FPS` physics, System Tray, autostart) + automated GitHub Actions `.exe` builder (`.github/workflows/build-windows.yml`).
+- **Widget / Pet Identity:** **KStage** (`org.pham.widget`, v0.9.0) · Companion **Kumo** · **KDE Plasma 6 + Windows 10/11**
+- **Current Phase:** Phase 9 complete — Full-screen independent free-roaming pet mode (`contents/ui/stages/FreePetWindow.qml` via native `org.kde.layershell` on KDE Plasma 6 Wayland/X11 + `windows/free_pet_window.py` multi-monitor overlay on Windows 10/11) so the pet moves, bounces, and is dragged freely across the entire screen without enlarging the clock widget.
 
 ## Current File Inventory
 
@@ -25,7 +25,8 @@
 - `contents/ui/components/StageQuickBar.qml` — Discreet hover-only floating pill on the desktop for 1-click stage switching (`Reloj`, `Mascota`, `Media`) with zero layout shift and automatic KConfig persistence.
 - `contents/ui/stages/MediaStage.qml` — Nested lazy-loaded Image, AnimatedImage (GIF/WebP), and QtMultimedia Video stage with `FolderListModel` switching, hover controls, mute toggle, and battery auto-pause.
 - `contents/ui/stages/pixelPets.js` — Extensible data-driven pixel-art character registry (`PET_CATALOG`: 44 handcrafted 16×16 companions with real character names and 100% verified eye alignment across *Animales* [14], *Anime* [8], *Gaming* [8], *Fantasía* [8], and *Cine y Series* [6], with category filtering).
-- `contents/ui/stages/PetStage.qml` — Interactive **Kumo** desktop pet (44 pixel-art companions + built-in cloud spirit + lazy custom PNG/WebP/GIF loader) with adaptive pixel-retro vs vector speech bubbles (zero clashing system emojis), compact auto-fit sizing, drag/lift/throw, `FrameAnimation` gravity/bounce physics (`Idle = 0 FPS`), full-zone autonomous roaming (distance-scaled stroll + walk bob + playful hops) + 18 facial expressions across 13 spontaneous actions & 12 poke reactions + tickle easter egg, laptop-health moods, and music-playing groove with 4 staggered floating musical notes (`♪ ♫ ♬ ♩`) that drift upward and fade out in the air.
+- `contents/ui/stages/PetStage.qml` — Interactive **Kumo** desktop pet supporting both embedded widget mode and full-screen `freeMode` (44 pixel-art companions + built-in cloud spirit + lazy custom PNG/WebP/GIF loader, `Idle = 0 FPS` gravity/bounce physics, autonomous roaming, 18 facial expressions, 4 floating musical notes).
+- `contents/ui/stages/FreePetWindow.qml` — Independent transparent `org.kde.layershell` (Wayland) + X11 overlay window letting the pet roam and be dragged across the entire monitor above the panel without resizing the clock widget.
 - `contents/ui/config/configClock.qml` — Native `KCM.SimpleKCM` settings page with curated + full system font picker & live clock preview.
 - `contents/ui/config/configAppearance.qml` — Native `KCM.SimpleKCM` settings page with backdrop style/opacity/radius, clock position, quick-bar toggle, secondary UI font picker, 14 curated color palettes (including dark-ink palettes for light wallpapers), 16 quick swatches, native `ColorDialog` pickers for every text layer (Clock, Date, Greeting/AM-PM, Health, Music/Bubbles, Accent), and adaptive live preview.
 - `contents/ui/config/configHealth.qml` — Native `KCM.SimpleKCM` settings page for health visibility mode, metric toggles, polling/peek intervals, and warning thresholds.
@@ -33,7 +34,7 @@
 - `contents/ui/config/configMusic.qml` — Native `KCM.SimpleKCM` settings page for MPRIS2 player priority, auto-visibility mode, and album cover toggle.
 
 ### Windows 10/11 Edition (`windows/` — PyQt6)
-- `windows/main.py` — Frameless transparent desktop widget (`WindowStaysOnBottomHint`), System Tray, hover `StageQuickBar`, smart minute-aligned clock, quiet health pill, SMTC music bar, and lazy stage host.
+- `windows/main.py`, `windows/free_pet_window.py` — Frameless transparent desktop widget (`WindowStaysOnBottomHint`), System Tray, hover `StageQuickBar`, smart clock, quiet health pill, SMTC music bar, and independent full-screen free-roaming pet overlay window.
 - `windows/config_store.py` — Persistent JSON configuration (AppData/KStage on Windows) + Windows Startup Registry autostart toggle.
 - `windows/pets_loader.py` — Zero-duplication parser loading all 44 characters directly from `contents/ui/stages/pixelPets.js`.
 - `windows/pixel_pet_canvas.py` — Pure 1:1 `18×18` QPainter pixel-art renderer (18 expressions, zero mixels, zero ghost eyes) + Vector Kumo.
@@ -90,7 +91,7 @@
 - **`/home/phame/.local/bin/custom-music-player`:** Pham's PyQt6 Custom Floating Music Player (`custom-music-player.desktop` autostart), exposing native MPRIS2 D-Bus service `org.mpris.MediaPlayer2.CustomMusicPlayer` (`Identity: "Custom Music Player"`, `DesktopEntry: "custom-music-player"`), consumable with zero polling via `/usr/lib/qt6/qml/org/kde/plasma/private/mpris/`.
 
 ## Active Commands
-- `qmllint -I /usr/lib/qt6/qml contents/ui/main.qml contents/ui/components/CoreClock.qml contents/ui/components/HealthEngine.qml contents/ui/components/HealthStrip.qml contents/ui/components/MusicBridge.qml contents/ui/components/MusicBar.qml contents/ui/components/PixelPetCanvas.qml contents/ui/components/StageQuickBar.qml contents/ui/stages/MediaStage.qml contents/ui/stages/PetStage.qml contents/ui/config/configClock.qml contents/ui/config/configAppearance.qml contents/ui/config/configHealth.qml contents/ui/config/configStage.qml contents/ui/config/configMusic.qml contents/config/config.qml`
+- `qmllint -I /usr/lib/qt6/qml contents/ui/main.qml contents/ui/components/CoreClock.qml contents/ui/components/HealthEngine.qml contents/ui/components/HealthStrip.qml contents/ui/components/MusicBridge.qml contents/ui/components/MusicBar.qml contents/ui/components/PixelPetCanvas.qml contents/ui/components/StageQuickBar.qml contents/ui/stages/MediaStage.qml contents/ui/stages/PetStage.qml contents/ui/stages/FreePetWindow.qml contents/ui/config/configClock.qml contents/ui/config/configAppearance.qml contents/ui/config/configHealth.qml contents/ui/config/configStage.qml contents/ui/config/configMusic.qml contents/config/config.qml`
 - `./scripts/build-plasmoid.sh` (lints all QML + builds `dist/org.pham.widget-v0.7.0.plasmoid`)
 - `./install.sh` (installs or upgrades `org.pham.widget` automatically)
 - `kpackagetool6 -t Plasma/Applet -i .` / `kpackagetool6 -t Plasma/Applet -u .`

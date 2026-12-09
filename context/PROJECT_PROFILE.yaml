@@ -2,8 +2,8 @@ name: kstage
 display_name: KStage
 pet_name: Kumo
 plugin_id: org.pham.widget
-version: 0.8.0
-status: phase-8-cross-platform-kde-and-windows
+version: 0.9.0
+status: phase-9-free-roam-cross-platform
 aief:
   level: L3
   locale: en
@@ -89,6 +89,7 @@ architecture:
       status: implemented
       files:
         - contents/ui/stages/PetStage.qml
+        - contents/ui/stages/FreePetWindow.qml
         - contents/ui/stages/pixelPets.js
         - contents/ui/components/PixelPetCanvas.qml
       purpose: Interactive Kumo desktop companion with extensible pixel-art catalog (44 characters across Animales, Anime, Gaming, Fantasía, & Cine y Series + category filter + built-in Kumo vector + custom PNG/WebP/GIF), pure uniform 32x32 integer pixel-art facial expression engine (18 distinct expressions with automatic eye-contrast detection, zero mixed sub-pixels), compact auto-fit sizing, Idle=0 FPS gravity/bounce physics, full-zone autonomous roaming with walk bob + playful hops + 13 spontaneous actions & 12 poke reactions + tickle easter egg, laptop-health moods, and MPRIS2 music groove with 4 staggered floating musical notes.
@@ -114,6 +115,7 @@ architecture:
       status: implemented
       files:
         - windows/main.py
+        - windows/free_pet_window.py
         - windows/config_store.py
         - windows/pets_loader.py
         - windows/health_monitor.py
@@ -127,7 +129,7 @@ architecture:
         - .github/workflows/build-windows.yml
       purpose: Lightweight PyQt6 Windows 10/11 desktop edition with full feature parity (transparent desktop window, System Tray, Windows Startup Registry, psutil vitals, Windows SMTC music bridge, zero-duplication 44-pet loader reading pixelPets.js, 1:1 pixel-art expressions, Idle=0 FPS physics, lazy Media stage, and automated GitHub Actions PyInstaller .exe releases).
 commands:
-  qml_lint: qmllint -I /usr/lib/qt6/qml contents/ui/main.qml contents/ui/components/CoreClock.qml contents/ui/components/HealthEngine.qml contents/ui/components/HealthStrip.qml contents/ui/components/MusicBridge.qml contents/ui/components/MusicBar.qml contents/ui/components/PixelPetCanvas.qml contents/ui/components/StageQuickBar.qml contents/ui/stages/MediaStage.qml contents/ui/stages/PetStage.qml contents/ui/config/configClock.qml contents/ui/config/configAppearance.qml contents/ui/config/configHealth.qml contents/ui/config/configStage.qml contents/ui/config/configMusic.qml contents/config/config.qml
+  qml_lint: qmllint -I /usr/lib/qt6/qml contents/ui/main.qml contents/ui/components/CoreClock.qml contents/ui/components/HealthEngine.qml contents/ui/components/HealthStrip.qml contents/ui/components/MusicBridge.qml contents/ui/components/MusicBar.qml contents/ui/components/PixelPetCanvas.qml contents/ui/components/StageQuickBar.qml contents/ui/stages/MediaStage.qml contents/ui/stages/PetStage.qml contents/ui/stages/FreePetWindow.qml contents/ui/config/configClock.qml contents/ui/config/configAppearance.qml contents/ui/config/configHealth.qml contents/ui/config/configStage.qml contents/ui/config/configMusic.qml contents/config/config.qml
   build_plasmoid: ./scripts/build-plasmoid.sh
   install_or_upgrade: ./install.sh
   install_widget: kpackagetool6 -t Plasma/Applet -i .

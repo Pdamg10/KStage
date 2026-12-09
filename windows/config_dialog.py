@@ -438,6 +438,8 @@ class ConfigDialog(QDialog):
 
         self.pet_size_spin = QSpinBox()
         self.pet_size_spin.setRange(52, 180)
+        self.pet_free_roam_chk = QCheckBox("Mascota libre por toda la pantalla (sin límite del widget)")
+        self.pet_on_top_chk = QCheckBox("Mantener mascota siempre visible encima de las ventanas")
         self.pet_wander_chk = QCheckBox("Pasear sola por la zona y hacer expresiones aleatorias")
         self.pet_health_chk = QCheckBox("Reaccionar a la salud del equipo (calor, batería, carga)")
         self.pet_music_chk = QCheckBox("Bailar con audífonos y notas flotantes cuando suena música")
@@ -480,6 +482,8 @@ class ConfigDialog(QDialog):
         form.addRow("Vista previa:", prev_box)
         form.addRow("Sprite / GIF:", pet_file_box)
         form.addRow("Tamaño (px):", self.pet_size_spin)
+        form.addRow("Libertad en pantalla:", self.pet_free_roam_chk)
+        form.addRow("", self.pet_on_top_chk)
         form.addRow("Comportamiento:", self.pet_wander_chk)
         form.addRow("", self.pet_health_chk)
         form.addRow("", self.pet_music_chk)
@@ -629,6 +633,8 @@ class ConfigDialog(QDialog):
         self._update_pet_preview()
         self.pet_custom_edit.setText(c["petCustomImage"])
         self.pet_size_spin.setValue(int(c["petSize"]))
+        self.pet_free_roam_chk.setChecked(bool(c.get("petFreeRoam", True)))
+        self.pet_on_top_chk.setChecked(bool(c.get("petAlwaysOnTop", True)))
         self.pet_wander_chk.setChecked(bool(c["petAutoWander"]))
         self.pet_health_chk.setChecked(bool(c["petReactToHealth"]))
         self.pet_music_chk.setChecked(bool(c["petReactToMusic"]))
@@ -695,6 +701,8 @@ class ConfigDialog(QDialog):
                 "petAvatarMode": self.pet_avatar_combo.currentData() or "cat",
                 "petCustomImage": self.pet_custom_edit.text().strip(),
                 "petSize": self.pet_size_spin.value(),
+                "petFreeRoam": self.pet_free_roam_chk.isChecked(),
+                "petAlwaysOnTop": self.pet_on_top_chk.isChecked(),
                 "petAutoWander": self.pet_wander_chk.isChecked(),
                 "petReactToHealth": self.pet_health_chk.isChecked(),
                 "petReactToMusic": self.pet_music_chk.isChecked(),

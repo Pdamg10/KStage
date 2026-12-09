@@ -38,12 +38,13 @@ PlasmoidItem {
         readonly property string clockPosition: Plasmoid.configuration.clockPosition || "top"
         readonly property string uiFontFamily: Plasmoid.configuration.uiFontFamily || ""
         readonly property string stageMode: Plasmoid.configuration.stageMode || "none"
+        readonly property bool petFreeRoam: Plasmoid.configuration.petFreeRoam
         readonly property string healthDisplayMode: Plasmoid.configuration.healthDisplayMode || "smart"
         readonly property string musicPlayerMode: Plasmoid.configuration.musicPlayerMode || "any"
         readonly property string musicPreferredPlayer: Plasmoid.configuration.musicPreferredPlayer || ""
 
         readonly property url resolvedStageSource: {
-            if (stageMode === "pet") return Qt.resolvedUrl("stages/PetStage.qml")
+            if (stageMode === "pet" && !petFreeRoam) return Qt.resolvedUrl("stages/PetStage.qml")
             if (stageMode === "media") return Qt.resolvedUrl("stages/MediaStage.qml")
             return ""
         }
@@ -112,6 +113,9 @@ PlasmoidItem {
                 loaderItem.uiFontFamily = Qt.binding(() => desktopStage.uiFontFamily)
                 loaderItem.textColor = Qt.binding(() => desktopStage.musicTextColor)
                 loaderItem.accentColor = Qt.binding(() => desktopStage.accentColor)
+                if (loaderItem.hasOwnProperty("alwaysOnTop")) {
+                    loaderItem.alwaysOnTop = Qt.binding(() => Plasmoid.configuration.petAlwaysOnTop)
+                }
             } else if (desktopStage.stageMode === "media") {
                 loaderItem.sourceType = Qt.binding(() => Plasmoid.configuration.mediaSourceType || "file")
                 loaderItem.filePath = Qt.binding(() => Plasmoid.configuration.mediaFilePath || "")
@@ -229,6 +233,14 @@ PlasmoidItem {
                 Layout.fillHeight: desktopStage.clockPosition !== "bottom"
                 visible: desktopStage.clockPosition !== "bottom" && !stageSlot.visible
             }
+        }
+
+        // Independent full-screen free-roaming pet overlay window (0 MB when disabled or in another mode)
+        Loader {
+            id: freePetLoader
+            active: desktopStage.stageMode === "pet" && desktopStage.petFreeRoam
+            source: active ? Qt.resolvedUrl("stages/FreePetWindow.qml") : ""
+            onLoaded: desktopStage.bindStageItem(item)
         }
 
         // Phase 6: Discreet hover quick-switcher dock (0 layout shift, 1-click lazy stage swap)

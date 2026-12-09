@@ -7,7 +7,7 @@ import random
 import time
 from pathlib import Path
 
-from PyQt6.QtCore import QPointF, QRectF, Qt, QTimer
+from PyQt6.QtCore import QPointF, QRect, QRectF, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QColor, QFont, QMovie, QPainter, QPen, QPixmap
 from PyQt6.QtWidgets import QWidget
 
@@ -15,10 +15,17 @@ from pixel_pet_canvas import draw_pixel_pet, draw_vector_kumo
 
 
 class PetStageWidget(QWidget):
-    def __init__(self, parent: QWidget | None = None) -> None:
+    world_pos_changed = pyqtSignal(float, float)
+
+    def __init__(self, parent: QWidget | None = None, free_mode: bool = False) -> None:
         super().__init__(parent)
         self.setMouseTracking(True)
         self.setMinimumHeight(104)
+
+        self.free_mode: bool = free_mode
+        self.world_rect: QRect = QRect(0, 0, 1280, 720)
+        self.window_origin_x: float = 0.0
+        self.window_origin_y: float = 0.0
 
         # Settings
         self.pet_name: str = "Kumo"
@@ -140,18 +147,49 @@ class PetStageWidget(QWidget):
 
     @property
     def effective_pet_size(self) -> float:
+        if self.free_mode:
+            return max(48.0, min(180.0, float(self.pet_size)))
         h = self.height()
         if h > 0:
             return max(48.0, min(float(self.pet_size), float(h - 14)))
         return float(self.pet_size)
 
     @property
-    def floor_y(self) -> float:
-        return max(0.0, self.height() - self.effective_pet_size - 6.0)
+    def min_x(self) -> float:
+        return float(self.world_rect.left()) if self.free_mode else 0.0
 
     @property
     def max_x(self) -> float:
+        if self.free_mode:
+            return max(self.min_x, float(self.world_rect.right() + 1) - self.effective_pet_size)
         return max(0.0, self.width() - self.effective_pet_size)
+
+    @property
+    def ceiling_y(self) -> float:
+        return float(self.world_rect.top()) if self.free_mode else 0.0
+
+    @property
+    def floor_y(self) -> float:
+        if self.free_mode:
+            return max(self.ceiling_y, float(self.world_rect.bottom() + 1) - self.effective_pet_size - 2.0)
+        return max(0.0, self.height() - self.effective_pet_size - 6.0)
+
+    @property
+    def visual_pet_x(self) -> float:
+        return (self.pet_x - self.window_origin_x) if self.free_mode else self.pet_x
+
+    @property
+    def visual_pet_y(self) -> float:
+        return (self.pet_y - self.window_origin_y) if self.free_mode else self.pet_y
+
+    def set_world_rect(self, rect: QRect) -> None:
+        self.world_rect = QRect(rect)
+        self._ensure_bounds()
+        self._notify_world_pos()
+
+    def _notify_world_pos(self) -> None:
+        if self.free_mode:
+            self.world_pos_changed.emit(self.pet_x, self.pet_y)
 
     @property
     def is_grooving(self) -> bool:
@@ -244,18 +282,20 @@ class PetStageWidget(QWidget):
             self._custom_pixmap = pm
 
     def _ensure_bounds(self) -> None:
-        if self.width() <= 0 or self.height() <= 0:
+        if not self.free_mode and (self.width() <= 0 or self.height() <= 0):
             return
         if not self._init_pos:
-            self.pet_x = round(self.max_x * 0.5)
+            self.pet_x = round((self.min_x + self.max_x) * 0.5)
             self.pet_y = self.floor_y
             self._init_pos = True
+            self._notify_world_pos()
             return
-        self.pet_x = max(0.0, min(self.max_x, self.pet_x))
+        self.pet_x = max(self.min_x, min(self.max_x, self.pet_x))
         if not self.is_lifted and not self.is_airborne:
             self.pet_y = self.floor_y
         else:
-            self.pet_y = max(0.0, min(self.floor_y, self.pet_y))
+            self.pet_y = max(self.ceiling_y, min(self.floor_y, self.pet_y))
+        self._notify_world_pos()
 
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
@@ -416,33 +456,40 @@ class PetStageWidget(QWidget):
         self.update()
 
     def start_autonomous_stroll(self) -> None:
-        if self.max_x <= 14 or self.is_grabbed or self.is_lifted or self.is_airborne:
+        span = self.max_x - self.min_x
+        if span <= 14 or self.is_grabbed or self.is_lifted or self.is_airborne:
             return
-        target_x = random.random() * self.max_x
-        min_travel = min(self.max_x * 0.45, max(28.0, self.max_x * 0.24))
-        if abs(target_x - self.pet_x) < min_travel:
-            space_r = self.max_x - self.pet_x
-            space_l = self.pet_x
-            if space_r >= space_l:
-                target_x = min(self.max_x, self.pet_x + min_travel + random.random() * max(10.0, space_r - min_travel))
-            else:
-                target_x = max(0.0, self.pet_x - min_travel - random.random() * max(10.0, space_l - min_travel))
+        if self.free_mode:
+            stride = 110.0 + random.random() * min(380.0, span * 0.35)
+            go_right = True if (self.pet_x < self.min_x + 120.0) else (False if (self.pet_x > self.max_x - 120.0) else random.random() < 0.5)
+            target_x = max(self.min_x, min(self.max_x, self.pet_x + (stride if go_right else -stride)))
+        else:
+            target_x = self.min_x + random.random() * span
+            min_travel = min(span * 0.45, max(28.0, span * 0.24))
+            if abs(target_x - self.pet_x) < min_travel:
+                space_r = self.max_x - self.pet_x
+                space_l = self.pet_x - self.min_x
+                if space_r >= space_l:
+                    target_x = min(self.max_x, self.pet_x + min_travel + random.random() * max(10.0, space_r - min_travel))
+                else:
+                    target_x = max(self.min_x, self.pet_x - min_travel - random.random() * max(10.0, space_l - min_travel))
         dist = abs(target_x - self.pet_x)
         if dist < 10.0:
             return
         self.facing_right = target_x >= self.pet_x
         self._walk_start_x = self.pet_x
         self._walk_target_x = round(target_x)
-        self._walk_duration = max(0.58, min(2.3, dist * 0.0095))
+        self._walk_duration = max(0.58, min(3.4, dist * 0.0085))
         self._walk_start_t = time.monotonic()
         self._walking = True
         self.trigger_squash(1.07, 0.94)
         self._sync_anim_loop()
 
     def start_autonomous_hop(self) -> None:
-        if self.max_x <= 20 or self.is_grabbed or self.is_lifted or self.is_airborne:
+        span = self.max_x - self.min_x
+        if span <= 20 or self.is_grabbed or self.is_lifted or self.is_airborne:
             return
-        go_right = True if self.pet_x < self.max_x * 0.25 else (False if self.pet_x > self.max_x * 0.75 else random.random() < 0.5)
+        go_right = True if self.pet_x < self.min_x + span * 0.25 else (False if self.pet_x > self.min_x + span * 0.75 else random.random() < 0.5)
         self.facing_right = go_right
         self.vx = (1.0 if go_right else -1.0) * (95.0 + random.random() * 85.0)
         self.vy = -(225.0 + random.random() * 75.0)
@@ -511,8 +558,8 @@ class PetStageWidget(QWidget):
             if self.pet_y < self.drop_peak_y:
                 self.drop_peak_y = self.pet_y
 
-            if self.pet_x <= 0:
-                self.pet_x = 0.0
+            if self.pet_x <= self.min_x:
+                self.pet_x = self.min_x
                 self.vx = abs(self.vx) * 0.55
                 self.facing_right = True
             elif self.pet_x >= self.max_x:
@@ -520,8 +567,8 @@ class PetStageWidget(QWidget):
                 self.vx = -abs(self.vx) * 0.55
                 self.facing_right = False
 
-            if self.pet_y < 0:
-                self.pet_y = 0.0
+            if self.pet_y < self.ceiling_y:
+                self.pet_y = self.ceiling_y
                 self.vy = abs(self.vy) * 0.35
 
             if self.pet_y >= self.floor_y:
@@ -589,12 +636,13 @@ class PetStageWidget(QWidget):
         else:
             self.groove_offset_y = 0.0
 
+        self._notify_world_pos()
         self._sync_anim_loop()
         self.update()
 
     def _pet_rect(self) -> QRectF:
         sz = self.effective_pet_size
-        return QRectF(self.pet_x, self.pet_y + self.groove_offset_y + self.walk_bob_y, sz, sz)
+        return QRectF(self.visual_pet_x, self.visual_pet_y + self.groove_offset_y + self.walk_bob_y, sz, sz)
 
     def mousePressEvent(self, event) -> None:
         if event.button() == Qt.MouseButton.LeftButton and self._pet_rect().contains(event.position()):
@@ -606,7 +654,7 @@ class PetStageWidget(QWidget):
             self.vx = 0.0
             self.vy = 0.0
             self._drag_dist = 0.0
-            self._last_drag_pos = event.position()
+            self._last_drag_pos = event.globalPosition() if self.free_mode else event.position()
             self._last_drag_t = time.monotonic()
             self.setCursor(Qt.CursorShape.ClosedHandCursor)
             event.accept()
@@ -615,7 +663,7 @@ class PetStageWidget(QWidget):
 
     def mouseMoveEvent(self, event) -> None:
         if self.is_grabbed:
-            pos = event.position()
+            pos = event.globalPosition() if self.free_mode else event.position()
             dx = pos.x() - self._last_drag_pos.x()
             dy = pos.y() - self._last_drag_pos.y()
             self._drag_dist += math.hypot(dx, dy)
@@ -626,14 +674,15 @@ class PetStageWidget(QWidget):
             if self.is_lifted:
                 now = time.monotonic()
                 dt = max(0.008, now - self._last_drag_t)
-                self.vx = max(-1100.0, min(1100.0, self.vx * 0.45 + (dx / dt) * 0.55))
-                self.vy = max(-1100.0, min(900.0, self.vy * 0.45 + (dy / dt) * 0.55))
-                self.pet_x = max(0.0, min(self.max_x, self.pet_x + dx))
-                self.pet_y = max(0.0, min(self.floor_y, self.pet_y + dy))
+                self.vx = max(-1300.0, min(1300.0, self.vx * 0.45 + (dx / dt) * 0.55))
+                self.vy = max(-1300.0, min(1000.0, self.vy * 0.45 + (dy / dt) * 0.55))
+                self.pet_x = max(self.min_x, min(self.max_x, self.pet_x + dx))
+                self.pet_y = max(self.ceiling_y, min(self.floor_y, self.pet_y + dy))
                 if abs(dx) > 0.8:
                     self.facing_right = dx > 0
                 self.lift_tilt = max(-24.0, min(24.0, -self.vx * 0.028))
                 self._last_drag_t = now
+                self._notify_world_pos()
             self._last_drag_pos = pos
             self.update()
             event.accept()
@@ -670,14 +719,16 @@ class PetStageWidget(QWidget):
         altitude = max(0.0, self.floor_y - self.pet_y)
         height_factor = max(0.35, 1.0 - (altitude / max(120.0, float(self.height()))))
 
-        # 1. Floor shadow
-        sw = sz * 0.68 * height_factor
-        sh = max(5.0, sz * 0.13 * height_factor)
-        sx = self.pet_x + (sz - sw) / 2.0
-        sy = self.floor_y + sz - sh * 0.45
-        painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QColor(0, 0, 0, int(88 * height_factor)))
-        painter.drawEllipse(QRectF(sx, sy, sw, sh))
+        # 1. Floor shadow (hidden when far above the floor in free-roam mode)
+        if not self.free_mode or altitude < 48.0:
+            sw = sz * 0.68 * height_factor
+            sh = max(5.0, sz * 0.13 * height_factor)
+            sx = self.visual_pet_x + (sz - sw) / 2.0
+            floor_vis_y = (self.floor_y - self.window_origin_y) if self.free_mode else self.floor_y
+            sy = floor_vis_y + sz - sh * 0.45
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QColor(0, 0, 0, int(88 * height_factor)))
+            painter.drawEllipse(QRectF(sx, sy, sw, sh))
 
         # 2. Pet actor with squash-and-stretch + spin/lift tilt
         pet_rect = self._pet_rect()
@@ -739,7 +790,7 @@ class PetStageWidget(QWidget):
                 if op <= 0.01:
                     continue
                 eased_rise = 1.0 - (1.0 - prog) ** 2.4
-                nx = max(6.0, min(self.width() - 18.0, self.pet_x + sz * n["spawn"] + n["dx"] * prog + math.sin(prog * math.pi * 1.6) * n["sway"]))
+                nx = max(6.0, min(self.width() - 18.0, self.visual_pet_x + sz * n["spawn"] + n["dx"] * prog + math.sin(prog * math.pi * 1.6) * n["sway"]))
                 ny = max(6.0, pet_rect.y() - 4.0 + n["dy"] * eased_rise)
                 col = QColor(self.accent_color if idx % 2 == 0 else self.text_color)
                 col.setAlphaF(op)
@@ -765,7 +816,7 @@ class PetStageWidget(QWidget):
             th = fm.height()
             bw = tw + 16
             bh = th + 8
-            bx = max(4.0, min(self.width() - bw - 4.0, self.pet_x + (sz - bw) / 2.0))
+            bx = max(4.0, min(self.width() - bw - 4.0, self.visual_pet_x + (sz - bw) / 2.0))
             by = max(2.0, pet_rect.y() - bh - 6.0)
             rad = 3.0 if self.is_pixel_avatar else (bh / 2.0)
             bg = QColor(15, 18, 33, 224 if self.is_pixel_avatar else 200)
