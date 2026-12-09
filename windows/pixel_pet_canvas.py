@@ -146,7 +146,10 @@ def draw_pixel_pet(
             draw_sprite_px(ex + 1 if is_left else ex - 1, max(0, ey - 1), sc)
         elif expr == "proud":
             draw_sprite_px(ex, ey, sc)
-            draw_sprite_px(ex - 1 if is_left else ex + 1, ey, bg)
+            side_x = ex - 1 if is_left else ex + 1
+            side_ch = grid[ey][side_x] if (0 <= side_x < 16 and side_x < len(grid[ey])) else "."
+            if side_ch not in (".", "o"):
+                draw_sprite_px(side_x, ey, bg)
         elif expr == "curious":
             draw_sprite_px(ex, ey, base_eye_col)
             if is_left:

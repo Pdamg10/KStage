@@ -3,9 +3,9 @@ import QtQuick.Window
 import org.kde.layershell 1.0 as LayerShell
 
 // Independent transparent Wayland/X11 floating window for full-screen free-roaming KStage pet!
-// At rest / walking / bouncing: compact click-through window around the pet.
-// While actively dragging (isLifted): temporarily expands to a stationary full-screen canvas
-// so Wayland pointer coordinates are 100% absolute with ZERO compositor feedback loop or launch spikes.
+// At rest / walking / hopping: compact click-through window anchored cleanly above the bottom panel.
+// While actively dragging or flying from a throw: temporarily expands to a stationary full-screen canvas
+// so Wayland pointer coordinates are 100% absolute with ZERO compositor feedback loop or 1-frame teleports.
 Window {
     id: petWin
 
@@ -27,7 +27,9 @@ Window {
     property color textColor: "#f8fafc"
     property color accentColor: "#c4b5fd"
 
-    readonly property int padX: 60
+    readonly property bool isWayland: Qt.platform.pluginName.indexOf("wayland") >= 0
+
+    readonly property int padX: 64
     readonly property int padTop: 84
     readonly property int padBottom: 14
     readonly property int clampedPetSize: Math.max(48, Math.min(180, petSize))
@@ -37,45 +39,70 @@ Window {
 
     readonly property int compactW: clampedPetSize + padX * 2
     readonly property int compactH: clampedPetSize + padTop + padBottom
-    // Full-screen stationary canvas ONLY while dragging or flying from a user throw
+
+    // Request full-screen stationary canvas ONLY while dragging or flying from a user throw
     readonly property bool isFullScreenCanvas: petStage.isLifted || petStage.isThrown
+    // Track the ACTUAL compositor-committed surface size so windowOriginX/Y never desyncs by 1-2 frames!
+    readonly property bool surfaceIsFullScreen: petWin.width >= (availW - 24) && petWin.height >= (availH - 24)
+
+    readonly property int liveCompactOriginX: Math.max(0, Math.min(Math.max(0, availW - compactW), Math.round(petStage.petX) - padX))
+    readonly property int compactOriginY: Math.max(0, availH - compactH)
+
+    // Preserve pre-drag compact origin during the 1-frame async transition into fullscreen (eliminates grab flash)
+    property int lockedCompactOriginX: 0
+    readonly property int activeCompactOriginX: isFullScreenCanvas ? lockedCompactOriginX : liveCompactOriginX
+
+    onIsFullScreenCanvasChanged: {
+        if (isFullScreenCanvas) {
+            lockedCompactOriginX = liveCompactOriginX
+        }
+    }
 
     width: isFullScreenCanvas ? availW : compactW
     height: isFullScreenCanvas ? availH : compactH
     color: "transparent"
-    visible: true
+    visible: petStage.initializedPos
     flags: Qt.FramelessWindowHint | Qt.Tool | Qt.WindowDoesNotAcceptFocus
 
-    // Stationary (0,0) while dragging/thrown.
-    // Otherwise: Y stays permanently pinned to the floor (all hops/spins/bubbles fit inside padTop=84!)
-    // and X tracks Math.round(petX) cleanly so visualPetX stays constant during walks -> ZERO Wayland jumps!
-    readonly property int targetWinX: isFullScreenCanvas
-        ? 0
-        : Math.max(0, Math.min(Math.max(0, availW - compactW), Math.round(petStage.petX) - padX))
-    readonly property int targetWinY: isFullScreenCanvas
-        ? 0
-        : Math.max(0, availH - compactH)
+    // X11-only positioning (NEVER bind Window.x/y on Wayland so Qt doesn't fight LayerShell margins)
+    Binding {
+        target: petWin
+        property: "x"
+        value: petWin.isFullScreenCanvas ? 0 : petWin.liveCompactOriginX
+        when: !petWin.isWayland
+    }
+    Binding {
+        target: petWin
+        property: "y"
+        value: petWin.isFullScreenCanvas ? 0 : petWin.compactOriginY
+        when: !petWin.isWayland
+    }
 
-    // X11 fallback positioning (Wayland uses LayerShell.Window.margins below)
-    x: targetWinX
-    y: targetWinY
-
-    LayerShell.Window.anchors: LayerShell.Window.AnchorTop | LayerShell.Window.AnchorLeft
+    // AnchorBottom + exclusionZone: 0 sits flush above bottom panels and respects top/side panels automatically!
+    LayerShell.Window.anchors: LayerShell.Window.AnchorBottom | LayerShell.Window.AnchorLeft
     LayerShell.Window.layer: petWin.alwaysOnTop ? LayerShell.Window.LayerTop : LayerShell.Window.LayerBottom
-    LayerShell.Window.exclusionZone: -1
+    LayerShell.Window.exclusionZone: 0
     LayerShell.Window.keyboardInteractivity: LayerShell.Window.KeyboardInteractivityNone
+    LayerShell.Window.activateOnShow: false
     LayerShell.Window.scope: "kstage-free-pet"
-    LayerShell.Window.margins.left: targetWinX
-    LayerShell.Window.margins.top: targetWinY
+    LayerShell.Window.margins.left: isFullScreenCanvas ? 0 : liveCompactOriginX
+    LayerShell.Window.margins.bottom: 0
+
+    Component.onDestruction: {
+        petWin.visible = false
+    }
 
     PetStage {
         id: petStage
         anchors.fill: parent
         freeMode: true
+        surfaceIsFullScreen: petWin.surfaceIsFullScreen
+        floorMargin: petWin.padBottom
         worldWidth: petWin.availW
         worldHeight: petWin.availH
-        windowOriginX: petWin.targetWinX
-        windowOriginY: petWin.targetWinY
+        // Bind origin to ACTUAL surface state so pet NEVER teleports during Wayland resize frames
+        windowOriginX: petWin.surfaceIsFullScreen ? 0 : petWin.activeCompactOriginX
+        windowOriginY: petWin.surfaceIsFullScreen ? 0 : petWin.compactOriginY
 
         petName: petWin.petName
         avatarMode: petWin.avatarMode

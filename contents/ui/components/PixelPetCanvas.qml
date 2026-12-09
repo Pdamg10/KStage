@@ -193,9 +193,13 @@ Canvas {
                 drawSpritePx(ex, ey, sc)
                 drawSpritePx(isLeft ? (ex + 1) : (ex - 1), Math.max(0, ey - 1), sc)
             } else if (expr === "proud") {
-                // Smug side-glance eye
+                // Smug side-glance eye (never overwrite outer outline pixels on narrow faces)
                 drawSpritePx(ex, ey, sc)
-                drawSpritePx(isLeft ? (ex - 1) : (ex + 1), ey, bg)
+                const sideX = isLeft ? (ex - 1) : (ex + 1)
+                const sideCh = (sideX >= 0 && sideX < 16) ? (pet.grid[ey] || "").charAt(sideX) : "."
+                if (sideCh !== "." && sideCh !== "o") {
+                    drawSpritePx(sideX, ey, bg)
+                }
             } else if (expr === "curious") {
                 // Curious look: one eye open + single raised brow pixel
                 drawSpritePx(ex, ey, baseEyeCol)

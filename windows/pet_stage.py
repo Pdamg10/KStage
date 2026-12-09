@@ -52,6 +52,7 @@ class PetStageWidget(QWidget):
         self.is_grabbed: bool = False
         self.is_lifted: bool = False
         self.is_airborne: bool = False
+        self.is_thrown: bool = False
         self.facing_right: bool = True
         self.is_blinking: bool = False
         self.lift_tilt: float = 0.0
@@ -171,7 +172,7 @@ class PetStageWidget(QWidget):
     @property
     def floor_y(self) -> float:
         if self.free_mode:
-            return max(self.ceiling_y, float(self.world_rect.bottom() + 1) - self.effective_pet_size - 2.0)
+            return max(self.ceiling_y, float(self.world_rect.bottom() + 1) - self.effective_pet_size - 12.0)
         return max(0.0, self.height() - self.effective_pet_size - 6.0)
 
     @property
@@ -193,16 +194,18 @@ class PetStageWidget(QWidget):
 
     @property
     def is_grooving(self) -> bool:
-        return self.react_to_music and self.music_playing and not self.is_lifted and not self.is_airborne and self.reaction_state == "none"
+        return self.react_to_music and self.music_playing and not self.is_grabbed and not self.is_lifted and not self.is_airborne and self.reaction_state == "none"
 
     @property
     def effective_expression(self) -> str:
         if self.is_lifted:
             return "lifted"
-        if self.is_airborne:
+        if self.is_thrown and self.is_airborne:
             return "falling"
         if self.reaction_state != "none":
             return self.reaction_state
+        if self.is_airborne:
+            return "excited"
         if self.react_to_health:
             if self.health_mood in ("hot", "low_battery", "heavy"):
                 return self.health_mood
@@ -299,7 +302,8 @@ class PetStageWidget(QWidget):
 
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
-        self._ensure_bounds()
+        if not self.free_mode:
+            self._ensure_bounds()
 
     def _needs_anim_loop(self) -> bool:
         return self.is_airborne or self._walking or self._spinning or self._squashing or self.is_grooving
@@ -506,6 +510,8 @@ class PetStageWidget(QWidget):
             return
         if self.reaction_state != "none" or self.health_mood == "low_battery":
             return
+        if self.react_to_music and self.music_playing:
+            return
         can_move = self.max_x > 18
         roll = random.random()
         if can_move and roll < 0.44:
@@ -584,6 +590,7 @@ class PetStageWidget(QWidget):
                     self.vy = 0.0
                     self.vx = 0.0
                     self.is_airborne = False
+                    self.is_thrown = False
                     self.lift_tilt = 0.0
                     if fall_dist > 55.0 and self.reaction_state == "none":
                         self.trigger_squash(1.22, 0.78)
@@ -646,17 +653,29 @@ class PetStageWidget(QWidget):
 
     def mousePressEvent(self, event) -> None:
         if event.button() == Qt.MouseButton.LeftButton and self._pet_rect().contains(event.position()):
-            self._walking = False
-            self._look_timer.stop()
-            self.is_airborne = False
             self.is_grabbed = True
             self.is_lifted = False
+            self.is_airborne = False
+            self.is_thrown = False
+            self._walking = False
+            self._spinning = False
+            self._squashing = False
+            self._look_timer.stop()
+            self._reaction_reset_timer.stop()
+            self.spin_angle = 0.0
+            self.squash_x = 1.0
+            self.squash_y = 1.0
+            self.walk_bob_y = 0.0
+            self.walk_step = 0
+            self.groove_offset_y = 0.0
             self.vx = 0.0
             self.vy = 0.0
             self._drag_dist = 0.0
             self._last_drag_pos = event.globalPosition() if self.free_mode else event.position()
             self._last_drag_t = time.monotonic()
             self.setCursor(Qt.CursorShape.ClosedHandCursor)
+            self._sync_anim_loop()
+            self.update()
             event.accept()
             return
         super().mousePressEvent(event)
@@ -671,16 +690,22 @@ class PetStageWidget(QWidget):
                 self.is_lifted = True
                 self.reaction_state = "none"
                 self.show_bubble("¡eh!", 900)
+                self._last_drag_pos = pos
+                self._last_drag_t = time.monotonic()
+                self.update()
+                event.accept()
+                return
             if self.is_lifted:
                 now = time.monotonic()
-                dt = max(0.012, now - self._last_drag_t)
-                self.vx = max(-950.0, min(950.0, self.vx * 0.5 + (dx / dt) * 0.5))
-                self.vy = max(-950.0, min(850.0, self.vy * 0.5 + (dy / dt) * 0.5))
+                dt = max(0.016, min(0.08, now - self._last_drag_t))
+                if math.hypot(dx, dy) < 360.0:
+                    self.vx = max(-750.0, min(750.0, self.vx * 0.6 + (dx / dt) * 0.4))
+                    self.vy = max(-750.0, min(680.0, self.vy * 0.6 + (dy / dt) * 0.4))
                 self.pet_x = max(self.min_x, min(self.max_x, self.pet_x + dx))
                 self.pet_y = max(self.ceiling_y, min(self.floor_y, self.pet_y + dy))
-                if abs(dx) > 0.8:
+                if abs(dx) > 1.2:
                     self.facing_right = dx > 0
-                self.lift_tilt = max(-24.0, min(24.0, -self.vx * 0.028))
+                self.lift_tilt = max(-20.0, min(20.0, -self.vx * 0.022))
                 self._last_drag_t = now
                 self._notify_world_pos()
             self._last_drag_pos = pos
@@ -699,13 +724,18 @@ class PetStageWidget(QWidget):
             self.setCursor(Qt.CursorShape.OpenHandCursor)
             if not self.is_lifted:
                 self.trigger_poke_reaction()
+                if self.pet_y < self.floor_y - 1.0 and not self.is_airborne:
+                    self.drop_peak_y = self.pet_y
+                    self.is_airborne = True
+                    self._sync_anim_loop()
             else:
-                if (time.monotonic() - self._last_drag_t) > 0.09:
+                if (time.monotonic() - self._last_drag_t) > 0.075:
                     self.vx = 0.0
                     self.vy = 0.0
                 self.is_lifted = False
                 self.lift_tilt = 0.0
                 self.drop_peak_y = self.pet_y
+                self.is_thrown = True
                 self.is_airborne = True
                 self._sync_anim_loop()
             self.update()
@@ -714,7 +744,8 @@ class PetStageWidget(QWidget):
         super().mouseReleaseEvent(event)
 
     def paintEvent(self, _event) -> None:
-        self._ensure_bounds()
+        if not self._init_pos:
+            self._ensure_bounds()
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
 

@@ -16,9 +16,9 @@ class FreePetWindow(QWidget):
     def __init__(self, always_on_top: bool = True) -> None:
         super().__init__(None)
         self._always_on_top = always_on_top
-        self._pad_x = 52
-        self._pad_top = 58
-        self._pad_bottom = 14
+        self._pad_x = 56
+        self._pad_top = 64
+        self._pad_bottom = 12
 
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
         self._apply_flags(initial=True)

@@ -16,6 +16,8 @@ Item {
 
     // Free-roam screen mode: petX/petY live in full-screen coordinates while visualX/visualY position inside the floating window
     property bool freeMode: false
+    property bool surfaceIsFullScreen: false
+    property real floorMargin: 6
     property real worldWidth: width
     property real worldHeight: height
     property real windowOriginX: 0
@@ -68,7 +70,7 @@ Item {
 
     readonly property real stageWidth: freeMode ? Math.max(effectivePetSize + 40, worldWidth) : width
     readonly property real stageHeight: freeMode ? Math.max(effectivePetSize + 40, worldHeight) : height
-    readonly property real floorY: Math.max(0, stageHeight - effectivePetSize - 6)
+    readonly property real floorY: Math.max(0, stageHeight - effectivePetSize - floorMargin)
     readonly property real maxX: Math.max(0, stageWidth - effectivePetSize)
     readonly property real altitude: Math.max(0, floorY - petY)
 
@@ -76,12 +78,13 @@ Item {
     readonly property real visualPetX: freeMode ? (Math.round(petX) - windowOriginX) : petX
     readonly property real visualPetY: freeMode ? (Math.round(petY) - windowOriginY) : petY
 
-    readonly property bool isGrooving: reactToMusic && musicPlaying && !isLifted && !isAirborne && reactionState === "none"
+    readonly property bool isGrooving: reactToMusic && musicPlaying && !isGrabbed && !isLifted && !isAirborne && reactionState === "none"
 
     readonly property string effectiveExpression: {
         if (isLifted) return "lifted"
-        if (isAirborne) return "falling"
+        if (isThrown && isAirborne) return "falling"
         if (reactionState !== "none") return reactionState
+        if (isAirborne) return "excited"
         if (reactToHealth) {
             if (healthMood === "hot") return "hot"
             if (healthMood === "low_battery") return "low_battery"
@@ -322,11 +325,12 @@ Item {
         }
     }
 
-    onWidthChanged: ensureBounds()
-    onHeightChanged: ensureBounds()
+    onWidthChanged: if (!freeMode) ensureBounds()
+    onHeightChanged: if (!freeMode) ensureBounds()
     onWorldWidthChanged: ensureBounds()
     onWorldHeightChanged: ensureBounds()
     onPetSizeChanged: ensureBounds()
+    onFloorMarginChanged: ensureBounds()
     Component.onCompleted: ensureBounds()
 
     onHealthMoodChanged: {
@@ -562,6 +566,10 @@ Item {
             if (root.reactionState !== "none" || root.healthMood === "low_battery") {
                 return
             }
+            // Don't abruptly interrupt active music grooving & floating notes with random idle reactions
+            if (root.reactToMusic && root.musicPlaying) {
+                return
+            }
 
             const canMove = root.maxX > 18
             const roll = Math.random()
@@ -583,7 +591,7 @@ Item {
         running: (root.avatarMode === "kumo" || root.isPixelAvatar) && !root.isLifted
         onTriggered: {
             interval = 3800 + Math.floor(Math.random() * 3400)
-            if (root.effectiveExpression === "idle" || root.effectiveExpression === "music") {
+            if (root.effectiveExpression === "idle" || root.effectiveExpression === "curious") {
                 root.isBlinking = true
                 blinkEndTimer.restart()
             }
@@ -937,10 +945,12 @@ Item {
                     : Qt.rgba(0.98, 0.62, 0.72, 0.45)
             }
 
-            // Face Layer (shifts slightly toward facing direction)
+            // Face Layer (shifts slightly toward facing direction — explicit size avoids anchors.fill vs x conflict)
             Item {
                 id: faceGroup
-                anchors.fill: parent
+                width: parent.width
+                height: parent.height
+                y: 0
                 x: root.facingRight ? (2 * builtInKumo.u) : (-2 * builtInKumo.u)
 
                 Behavior on x {
@@ -1229,151 +1239,185 @@ Item {
                 mirror: !root.facingRight
             }
         }
+    }
 
-        // Grab / Drag / Throw / Poke Pointer Handler
-        MouseArea {
-            id: petMouse
-            anchors.fill: parent
-            acceptedButtons: Qt.LeftButton
-            cursorShape: root.isLifted ? Qt.ClosedHandCursor : Qt.OpenHandCursor
+    // Un-rotated, un-scaled sibling Grab / Drag / Throw / Poke Pointer Handler
+    // Lives OUTSIDE petActor so liftTilt, spinAngle, and squashX/Y NEVER distort pointer coordinates!
+    // Covers the full stationary canvas while lifted so pointer coordinates stay 100% absolute & jitter-free.
+    MouseArea {
+        id: petMouse
+        z: 8
+        x: root.isLifted ? 0 : root.visualPetX
+        y: root.isLifted ? 0 : (root.visualPetY + (root.isGrabbed ? 0 : (root.grooveOffsetY + root.walkBobY)))
+        width: root.isLifted ? root.width : root.effectivePetSize
+        height: root.isLifted ? root.height : root.effectivePetSize
+        acceptedButtons: Qt.LeftButton
+        cursorShape: root.isLifted ? Qt.ClosedHandCursor : Qt.OpenHandCursor
 
-            property real grabLocalX: 0
-            property real grabLocalY: 0
-            property real pressLocalX: 0
-            property real pressLocalY: 0
-            property real lastGlobalX: 0
-            property real lastGlobalY: 0
-            property bool fullDragSynced: false
-            property double lastMoveMs: 0
-            property real movedDist: 0
+        property real grabOffsetX: 0
+        property real grabOffsetY: 0
+        property real pressRootX: 0
+        property real pressRootY: 0
+        property real lastRootX: 0
+        property real lastRootY: 0
+        property bool fullDragSynced: false
+        property double lastMoveMs: 0
 
-            onPressed: function(mouse) {
-                wanderMoveAnim.stop()
-                lookAroundTimer.stop()
-                physicsLoop.stop()
-                root.walkBobY = 0
-                root.walkStep = 0
-                root.isAirborne = false
-                root.isThrown = false
-                root.isGrabbed = true
-                root.isLifted = false
-                root.vx = 0
-                root.vy = 0
-                movedDist = 0
+        onPressed: function(mouse) {
+            // Set isGrabbed FIRST so stopping wanderMoveAnim never triggers a spontaneous arrival action!
+            root.isGrabbed = true
+            root.isLifted = false
+            root.isAirborne = false
+            root.isThrown = false
+
+            wanderMoveAnim.stop()
+            spinAnim.stop()
+            squashAnim.stop()
+            lookAroundTimer.stop()
+            reactionResetTimer.stop()
+            physicsLoop.stop()
+
+            root.spinAngle = 0
+            root.squashX = 1.0
+            root.squashY = 1.0
+            root.walkBobY = 0
+            root.walkStep = 0
+            root.grooveOffsetY = 0
+            root.vx = 0
+            root.vy = 0
+            fullDragSynced = false
+
+            const pt = mapToItem(root, mouse.x, mouse.y)
+            pressRootX = pt.x
+            pressRootY = pt.y
+            lastRootX = pt.x
+            lastRootY = pt.y
+            grabOffsetX = Math.max(8, Math.min(root.effectivePetSize - 8, pt.x - root.visualPetX))
+            grabOffsetY = Math.max(8, Math.min(root.effectivePetSize - 8, pt.y - root.visualPetY))
+            lastMoveMs = Date.now()
+        }
+
+        onPositionChanged: function(mouse) {
+            if (!root.isGrabbed) return
+
+            const pt = mapToItem(root, mouse.x, mouse.y)
+
+            if (!root.isLifted) {
+                // Measure drag distance in stationary root coordinates -> ZERO false drags from squash/bob!
+                const distFromPress = Math.hypot(pt.x - pressRootX, pt.y - pressRootY)
+                if (distFromPress < 10) return
+                root.isLifted = true
+                root.reactionState = "none"
+                root.showBubble("¡eh!", 900)
                 fullDragSynced = false
-
-                grabLocalX = mouse.x
-                grabLocalY = mouse.y
-                pressLocalX = mouse.x
-                pressLocalY = mouse.y
-                const pt = mapToItem(root, mouse.x, mouse.y)
-                lastGlobalX = pt.x
-                lastGlobalY = pt.y
+                lastRootX = pt.x
+                lastRootY = pt.y
                 lastMoveMs = Date.now()
+                return
             }
 
-            onPositionChanged: function(mouse) {
-                if (!root.isGrabbed) return
+            if (root.freeMode) {
+                // Wait until Wayland/X11 has actually committed the stationary full-screen drag surface
+                if (!root.surfaceIsFullScreen) return
 
-                if (!root.isLifted) {
-                    // Wait for a deliberate 10px drag before lifting (prevents accidental drags on clicks)
-                    const distFromPress = Math.hypot(mouse.x - pressLocalX, mouse.y - pressLocalY)
-                    if (distFromPress < 10) return
-                    root.isLifted = true
-                    root.reactionState = "none"
-                    root.showBubble("¡eh!", 900)
-                    fullDragSynced = false
+                // First sample on expanded stationary canvas: anchor pet under cursor cleanly with ZERO velocity spike
+                if (!fullDragSynced) {
+                    fullDragSynced = true
+                    root.petX = Math.max(0, Math.min(root.maxX, pt.x - grabOffsetX))
+                    root.petY = Math.max(0, Math.min(root.floorY, pt.y - grabOffsetY))
+                    root.vx = 0
+                    root.vy = 0
+                    lastRootX = pt.x
+                    lastRootY = pt.y
                     lastMoveMs = Date.now()
                     return
                 }
 
-                const pt = mapToItem(root, mouse.x, mouse.y)
+                const now = Date.now()
+                const dt = Math.max(0.016, Math.min(0.08, (now - lastMoveMs) / 1000.0))
+                const dx = pt.x - lastRootX
+                const dy = pt.y - lastRootY
 
-                if (root.freeMode) {
-                    // Wait until Wayland/X11 has committed the stationary full-screen drag surface
-                    const surfaceExpanded = (root.width >= root.worldWidth - 20) && (root.height >= root.worldHeight - 20)
-                    if (!surfaceExpanded) return
+                root.petX = Math.max(0, Math.min(root.maxX, pt.x - grabOffsetX))
+                root.petY = Math.max(0, Math.min(root.floorY, pt.y - grabOffsetY))
 
-                    // First sample on expanded stationary canvas: sync anchor cleanly with ZERO velocity spike
-                    if (!fullDragSynced) {
-                        fullDragSynced = true
-                        lastGlobalX = pt.x
-                        lastGlobalY = pt.y
-                        lastMoveMs = Date.now()
-                        return
-                    }
-
-                    const now = Date.now()
-                    const dt = Math.max(0.012, (now - lastMoveMs) / 1000.0)
-                    const dx = pt.x - lastGlobalX
-                    const dy = pt.y - lastGlobalY
-
-                    root.petX = Math.max(0, Math.min(root.maxX, pt.x - grabLocalX))
-                    root.petY = Math.max(0, Math.min(root.floorY, pt.y - grabLocalY))
-
+                // Ignore impossible single-frame pointer jumps (e.g. monitor/surface handoff) for throw velocity
+                if (Math.hypot(dx, dy) < 360) {
                     const instVx = dx / dt
                     const instVy = dy / dt
-                    root.vx = Math.max(-950, Math.min(950, root.vx * 0.5 + instVx * 0.5))
-                    root.vy = Math.max(-950, Math.min(850, root.vy * 0.5 + instVy * 0.5))
-
-                    if (Math.abs(dx) > 1.2) {
-                        root.facingRight = dx > 0
-                    }
-                    root.liftTilt = Math.max(-22, Math.min(22, -root.vx * 0.024))
-                    lastGlobalX = pt.x
-                    lastGlobalY = pt.y
-                    lastMoveMs = now
-                    return
+                    root.vx = Math.max(-750, Math.min(750, root.vx * 0.6 + instVx * 0.4))
+                    root.vy = Math.max(-750, Math.min(680, root.vy * 0.6 + instVy * 0.4))
                 }
-
-                // Embedded widget mode drag
-                const dx = pt.x - lastGlobalX
-                const dy = pt.y - lastGlobalY
-                const now = Date.now()
-                const dt = Math.max(0.012, (now - lastMoveMs) / 1000.0)
-                root.vx = Math.max(-950, Math.min(950, root.vx * 0.5 + (dx / dt) * 0.5))
-                root.vy = Math.max(-950, Math.min(850, root.vy * 0.5 + (dy / dt) * 0.5))
-
-                root.petX = Math.max(0, Math.min(root.maxX, root.petX + dx))
-                root.petY = Math.max(0, Math.min(root.floorY, root.petY + dy))
 
                 if (Math.abs(dx) > 1.2) {
                     root.facingRight = dx > 0
                 }
-                root.liftTilt = Math.max(-22, Math.min(22, -root.vx * 0.024))
-                lastGlobalX = pt.x
-                lastGlobalY = pt.y
+                root.liftTilt = Math.max(-20, Math.min(20, -root.vx * 0.022))
+                lastRootX = pt.x
+                lastRootY = pt.y
                 lastMoveMs = now
+                return
             }
 
-            onReleased: {
-                if (!root.isGrabbed) return
-                root.isGrabbed = false
-                fullDragSynced = false
+            // Embedded widget mode drag
+            const now = Date.now()
+            const dt = Math.max(0.016, Math.min(0.08, (now - lastMoveMs) / 1000.0))
+            const dx = pt.x - lastRootX
+            const dy = pt.y - lastRootY
 
-                if (!root.isLifted) {
-                    // Clean click / poke
-                    root.triggerPokeReaction()
-                } else {
-                    // If user paused cursor before letting go, drop gently straight down instead of flinging
-                    if (Date.now() - lastMoveMs > 90) {
-                        root.vx = 0
-                        root.vy = 0
-                    }
-                    root.isLifted = false
-                    root.liftTilt = 0
+            root.petX = Math.max(0, Math.min(root.maxX, pt.x - grabOffsetX))
+            root.petY = Math.max(0, Math.min(root.floorY, pt.y - grabOffsetY))
+
+            if (Math.hypot(dx, dy) < 360) {
+                root.vx = Math.max(-750, Math.min(750, root.vx * 0.6 + (dx / dt) * 0.4))
+                root.vy = Math.max(-750, Math.min(680, root.vy * 0.6 + (dy / dt) * 0.4))
+            }
+
+            if (Math.abs(dx) > 1.2) {
+                root.facingRight = dx > 0
+            }
+            root.liftTilt = Math.max(-20, Math.min(20, -root.vx * 0.022))
+            lastRootX = pt.x
+            lastRootY = pt.y
+            lastMoveMs = now
+        }
+
+        onReleased: {
+            if (!root.isGrabbed) return
+            root.isGrabbed = false
+            fullDragSynced = false
+
+            if (!root.isLifted) {
+                // Clean click / poke
+                root.triggerPokeReaction()
+                // Guard: if poked while caught mid-air and reaction has hopVy === 0 (sleepy), resume gravity!
+                if (root.petY < root.floorY - 1 && !root.isAirborne) {
                     root.dropPeakY = root.petY
-                    root.isThrown = true
                     root.isAirborne = true
                 }
-            }
-
-            onCanceled: {
-                root.isGrabbed = false
+            } else {
+                // If user paused cursor briefly before letting go, drop gently straight down instead of flinging
+                if (Date.now() - lastMoveMs > 75) {
+                    root.vx = 0
+                    root.vy = 0
+                }
                 root.isLifted = false
                 root.liftTilt = 0
-                root.isThrown = false
-                root.isAirborne = root.petY < root.floorY
+                root.dropPeakY = root.petY
+                root.isThrown = true
+                root.isAirborne = true
+            }
+        }
+
+        onCanceled: {
+            root.isGrabbed = false
+            root.isLifted = false
+            root.liftTilt = 0
+            root.isThrown = false
+            fullDragSynced = false
+            if (root.petY < root.floorY - 1) {
+                root.dropPeakY = root.petY
+                root.isAirborne = true
             }
         }
     }
