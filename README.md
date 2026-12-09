@@ -1,0 +1,101 @@
+# KStage — Interactive Desktop Widget for KDE Plasma 6
+
+**KStage** (`org.pham.widget`) es un widget de escritorio transparente, modular y ultra-ligero para **KDE Plasma 6 (Wayland & X11)**. Combina reloj y fecha totalmente personalizables, telemetría discreta del equipo, controles nativos de música MPRIS2 y un escenario interactivo *lazy-loaded* que alterna en 1 clic entre una **mascota pixel-art interactiva (44 personajes)** o un **reproductor multimedia (imágenes, GIFs, WebP y videos)**.
+
+Diseñado bajo el principio **`Idle = 0 FPS`**: solo el módulo activo vive en memoria (`Loader`), y cuando nada se mueve el consumo de CPU/GPU tiende a cero.
+
+---
+
+## Características principales
+
+### Reloj, Fecha y Personalización Total
+- Formato 12h/24h, segundos opcionales (cuando están desactivados, el temporizador se alinea al minuto exacto para despertar solo 1 vez/minuto), día de la semana, múltiples formatos de fecha y subtítulo opcional.
+- **Tipografía dual:** selector independiente para la fuente del reloj y la fuente secundaria de interfaz usando todas las fuentes instaladas en el sistema.
+- **Colores independientes para TODAS las letras:** 6 capas configurables (hora, día/fecha, saludo y AM/PM, texto de salud, música/burbujas y acento) con **14 paletas completas** (incluyendo temas oscuros para fondos claros), **16 muestras rápidas**, selector nativo `ColorDialog` y vista previa en vivo.
+- Fondo transparente sin marco (`NoBackground`), cristal suave o tarjeta oscura con opacidad y bordes redondeados ajustables.
+
+### Mascota Interactiva (44 personajes Pixel-Art + Kumo + Sprites personalizados)
+- **Catálogo extensible 100% offline** con filtro por categoría y vista previa en vivo:
+  - **Animales (14):** Gato, Gato Negro, Perrito Shiba, Zorro, Conejo, Panda, Rana, Pingüino, Búho, Dragón, Hámster, Patito, Murciélago, Ajolote.
+  - **Anime (8):** Susuwatari, Kitsune Blanco, Totoro, Calcifer, Pochita, Hatsune Miku, Nezuko, Sin Cara (Kaonashi).
+  - **Gaming (8):** The Knight (Hollow Knight), Kirby, Pikachu, Sans (Undertale), Creeper (Minecraft), Sonic, Super Champiñón (Mario), Fresa Alada (Celeste).
+  - **Fantasía (8):** Gatito Bruja, Slime Mágico (hereda tu color de acento), Fénix Bebé, Fantasmita, Vivi (Mago Negro), Unicornio Bebé, Hadita Luminosa, Cofre Mímico.
+  - **Cine y Series (6):** Grogu (Baby Yoda), Stitch, WALL·E, Tripulante (Among Us), Chimuelo (Toothless), Baymax.
+  - Además: **Kumo** (espíritu nube vectorial nativo) o cualquier **imagen/GIF/WebP personalizado**.
+- **Física e interacción (`Idle = 0 FPS`):** arrastra para levantar y lanzar con gravedad y rebote, clic para **12 reacciones variadas**, clics rápidos para cosquillas, y paseo autónomo por toda la zona con salticos y **13 acciones espontáneas**.
+- **18 expresiones faciales en pixel-art 1:1 puro** (cero *mixels*, contraste automático de ojos, burbuja retro): feliz, enamorada (`♥`), guiño (`;)`), lengüita (`:P`), gafas (`B)`), estrellitas, curiosa (`?`), sorprendida (`!?`), tímida (`///`), enojada, presumida, mareada, sueño (`zZz`), calor, carga alta y modo música con audífonos + **4 notas musicales flotantes**.
+
+### Salud Discreta del Equipo
+- Sensores nativos de KDE (`org.kde.ksysguard.sensors` + `org.kde.plasma.private.battery`): **CPU**, **RAM**, **Temperatura CPU** y **Batería** (compatible con laptops y PCs de escritorio).
+- **Cero ruido visual:** oculta en reposo por defecto (`smart`); asoma brevemente al pasar el cursor, de forma periódica o si se cruza un umbral de alerta (y hace reaccionar a tu mascota si lo activas).
+
+### Barra de Música MPRIS2 + Escenario Multimedia
+- **MPRIS2 por eventos (cero polling):** funciona automáticamente con Spotify, YouTube/navegador, Elisa, VLC, Rhythmbox o cualquier reproductor favorito configurable, con carátula, controles `⏮ ⏯ ⏭` y clic para traer la ventana al frente.
+- **Modo Media (`Image`, `AnimatedImage`, `QtMultimedia`):** archivo único o carpeta completa con botones `⏮ ⏯ 🔇 ⏭` al pasar el cursor y **pausa automática al usar batería**.
+- **Barra flotante de cambio rápido:** pasa el cursor por el widget para alternar en 1 clic entre `🕒 Reloj · 🐾 Mascota · 🎬 Media` descargando instantáneamente los módulos inactivos.
+
+---
+
+## Requisitos
+
+- **KDE Plasma 6.0+** (Wayland o X11)
+- **Qt 6** (`qt6-declarative`, `qt6-multimedia`)
+- **KDE System Monitor sensors** (`libksysguard`, `ksystemstats` — incluidos por defecto en Plasma 6)
+
+> No requiere `QtWebEngine`, Electron ni procesos en segundo plano.
+
+---
+
+## Instalación
+
+### Opción 1 — Instalación en 1 comando (desde el repositorio)
+```bash
+./install.sh
+```
+
+### Opción 2 — Desde un archivo `.plasmoid` descargado
+```bash
+kpackagetool6 -t Plasma/Applet -i org.pham.widget-v0.7.0.plasmoid
+```
+*(Si ya tenías una versión anterior, usa `-u` en lugar de `-i`.)*
+
+### Opción 3 — Desde la interfaz de KDE Plasma 6
+1. Clic derecho en el escritorio → **Entrar en modo de edición** → **Añadir o gestionar elementos gráficos**.
+2. Pulsa **Obtener nuevos… → Instalar elemento gráfico desde archivo local…** y selecciona el archivo `.plasmoid`.
+3. Arrastra **KStage** a tu escritorio y ajústalo al tamaño que quieras.
+
+### Probar aislado antes de añadirlo al escritorio
+```bash
+plasmawindowed org.pham.widget
+```
+
+### Desinstalar
+```bash
+kpackagetool6 -t Plasma/Applet -r org.pham.widget
+```
+
+---
+
+## Empaquetar para distribución (KDE Store / GitHub Releases)
+
+```bash
+./scripts/build-plasmoid.sh
+```
+Esto valida todos los archivos QML con `qmllint` y genera un paquete limpio en `dist/org.pham.widget-v0.7.0.plasmoid` listo para subir a **KDE Store / Pling** o **GitHub Releases**.
+
+---
+
+## Contribuir nuevos personajes Pixel-Art
+
+El catálogo en [`contents/ui/stages/pixelPets.js`](contents/ui/stages/pixelPets.js) es 100% declarativo. Para añadir un personaje nuevo, agrega un objeto a `PET_CATALOG` con:
+- `id` único, `name`, `category` (`"Animales"`, `"Anime"`, `"Gaming"`, `"Fantasía"` o `"Cine y Series"`).
+- `palette`: mapa de caracteres a colores hex (`"ACCENT"` hereda el color de acento del widget).
+- `eyes`: coordenadas `[x, y]` exactas sobre los píxeles `'e'` del sprite.
+- `blush`: coordenadas `[x, y]` de las mejillas.
+- `grid`: 16 filas exactas de 16 caracteres.
+
+---
+
+## Licencia
+
+Distribuido bajo licencia [MIT](LICENSE) — © 2026 Pham (`Pdamg10`).

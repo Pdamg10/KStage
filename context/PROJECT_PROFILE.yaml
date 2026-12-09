@@ -1,0 +1,125 @@
+name: kstage
+display_name: KStage
+pet_name: Kumo
+plugin_id: org.pham.widget
+version: 0.7.0
+status: phase-7-public-release-ready
+aief:
+  level: L3
+  locale: en
+  communication_locale: es
+  entry: AGENTS.md
+  context_index: context/INDEX.md
+  validator: scripts/aief.py
+  mandatory_post_change_memory_sync: true
+environment:
+  os: CachyOS Linux
+  desktop: KDE Plasma 6.8.2
+  session: wayland
+  qt: "6.12.0"
+  installed_packages:
+    plasma-desktop: "6.8.2-1.1"
+    qt6-declarative: "6.12.0-3.1"
+    qt6-multimedia: "6.12.0-1.1"
+    qt6-webengine: "6.11.3-2"
+    qt6-svg: "6.12.0-1.1"
+    qt6-shadertools: "6.12.0-1.1"
+    layer-shell-qt: "6.8.2-1.1"
+    libksysguard: "6.8.2-1"
+    ksystemstats: "6.8.2-1.1"
+    kpackagetool6: installed
+    plasmawindowed: installed
+    qmllint: installed
+  recommended_dev_packages:
+    plasma-sdk: "optional (plasmawindowed is already installed; install via sudo pacman -Syu plasma-sdk if desired)"
+external_integrations:
+  love_gallery:
+    path: /home/phame/Documentos/github/Love
+    web_scenes_dir: /home/phame/Documentos/github/Love/web
+    scenes_count: 18
+    stack: HTML5 Canvas 2D (zero external CDN dependencies, interactive mouse/click/drag, Space pause, R restart)
+  custom_music_player:
+    path: /home/phame/.local/bin/custom-music-player
+    desktop_entry: custom-music-player
+    mpris_bus: org.mpris.MediaPlayer2.CustomMusicPlayer
+    mpris_identity: Custom Music Player
+    plasma_qml_module: org.kde.plasma.private.mpris
+    capabilities: [metadata, cover-art, play-pause, next, previous, playback-status, raise-window]
+architecture:
+  type: kde-plasma-6-desktop-plasmoid
+  form_factor: desktop-transparent-stage
+  planned_modules:
+    - name: core-clock-and-config
+      phase: 1
+      status: implemented
+      files:
+        - metadata.json
+        - contents/config/main.xml
+        - contents/config/config.qml
+        - contents/ui/main.qml
+        - contents/ui/components/CoreClock.qml
+        - contents/ui/config/configClock.qml
+        - contents/ui/config/configAppearance.qml
+      purpose: Transparent desktop container, customizable clock/day/date with minute-aligned smart timer, and native KDE KConfig settings tabs.
+    - name: health-engine
+      phase: 2
+      status: implemented
+      files:
+        - contents/ui/components/HealthEngine.qml
+        - contents/ui/components/HealthStrip.qml
+        - contents/ui/config/configHealth.qml
+      purpose: Unobtrusive laptop telemetry (CPU, RAM, CPU average temp via KSysGuard + hardware-agnostic battery via BatteryControlModel) with smart periodic peek, hover reveal, threshold alerts, and Pet mood signal.
+    - name: stage-media-module
+      phase: 3
+      status: implemented
+      files:
+        - contents/ui/stages/MediaStage.qml
+        - contents/ui/config/configStage.qml
+      purpose: Lazy-loaded Image, animated GIF/WebP, and QtMultimedia Video mode with single-file or FolderListModel playlist switching, hover controls, and automatic battery pause.
+    - name: music-player-bridge
+      phase: 3
+      status: implemented
+      files:
+        - contents/ui/components/MusicBridge.qml
+        - contents/ui/components/MusicBar.qml
+        - contents/ui/config/configMusic.qml
+      purpose: Zero-polling MPRIS2 integration (org.kde.plasma.private.mpris) prioritizing Pham's Custom Music Player (org.mpris.MediaPlayer2.CustomMusicPlayer) with cover art, controls, Raise(), and music-reactive Pet state.
+    - name: stage-pet-module
+      phase: 4
+      status: implemented
+      files:
+        - contents/ui/stages/PetStage.qml
+        - contents/ui/stages/pixelPets.js
+        - contents/ui/components/PixelPetCanvas.qml
+      purpose: Interactive Kumo desktop companion with extensible pixel-art catalog (44 characters across Animales, Anime, Gaming, Fantasía, & Cine y Series + category filter + built-in Kumo vector + custom PNG/WebP/GIF), pure uniform 32x32 integer pixel-art facial expression engine (18 distinct expressions with automatic eye-contrast detection, zero mixed sub-pixels), compact auto-fit sizing, Idle=0 FPS gravity/bounce physics, full-zone autonomous roaming with walk bob + playful hops + 13 spontaneous actions & 12 poke reactions + tickle easter egg, laptop-health moods, and MPRIS2 music groove with 4 staggered floating musical notes.
+    - name: quickbar-and-granular-theming
+      phase: 6
+      status: implemented
+      files:
+        - contents/ui/components/StageQuickBar.qml
+        - contents/ui/config/configAppearance.qml
+      purpose: Discreet hover desktop quick-switcher dock (1-click lazy swap between Clock/Pet/Media with zero layout shift) and rich per-text-element color theming (Clock, Date, Greeting/AM-PM, Health, Music/Bubbles, Accent) with 14 palettes, 16 swatches, native ColorDialog pickers, and live preview.
+    - name: release-packaging-and-docs
+      phase: 7
+      status: implemented
+      files:
+        - README.md
+        - LICENSE
+        - CHANGELOG.md
+        - install.sh
+        - scripts/build-plasmoid.sh
+      purpose: Public KDE Store & GitHub release readiness — universal MPRIS2 preferred-player config, MIT license, user/contributor docs, 1-command installer, and clean 52 KB .plasmoid packaging script.
+commands:
+  qml_lint: qmllint -I /usr/lib/qt6/qml contents/ui/main.qml contents/ui/components/CoreClock.qml contents/ui/components/HealthEngine.qml contents/ui/components/HealthStrip.qml contents/ui/components/MusicBridge.qml contents/ui/components/MusicBar.qml contents/ui/components/PixelPetCanvas.qml contents/ui/components/StageQuickBar.qml contents/ui/stages/MediaStage.qml contents/ui/stages/PetStage.qml contents/ui/config/configClock.qml contents/ui/config/configAppearance.qml contents/ui/config/configHealth.qml contents/ui/config/configStage.qml contents/ui/config/configMusic.qml contents/config/config.qml
+  build_plasmoid: ./scripts/build-plasmoid.sh
+  install_or_upgrade: ./install.sh
+  install_widget: kpackagetool6 -t Plasma/Applet -i .
+  upgrade_widget: kpackagetool6 -t Plasma/Applet -u .
+  preview_windowed: plasmawindowed org.pham.widget
+  preview_sdk: plasmoidviewer -a .
+  aief_doctor: python3 scripts/aief.py doctor
+  aief_validate: python3 scripts/aief.py validate refs
+adapters:
+  native: [AGENTS.md]
+  cursor: .cursor/rules/aief.mdc
+  copilot: .github/copilot-instructions.md

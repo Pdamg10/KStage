@@ -1,0 +1,27 @@
+{
+    "KPackageStructure": "Plasma/Applet",
+    "KPlugin": {
+        "Authors": [
+            {
+                "Name": "Pham"
+            }
+        ],
+        "Category": "Utilities",
+        "Description": "KStage — Interactive, lightweight, modular KDE Plasma 6 desktop widget with customizable clock, quiet system vitals, interactive pixel-art desktop pet, MPRIS2 music bar, and media stage.",
+        "Description[es]": "KStage — Widget de escritorio interactivo, liviano y modular para KDE Plasma 6 con reloj personalizable, salud discreta del equipo, mascota pixel-art interactiva, barra de música MPRIS2 y escenario multimedia.",
+        "EnabledByDefault": true,
+        "FormFactors": [
+            "desktop"
+        ],
+        "Icon": "preferences-desktop-theme",
+        "Id": "org.pham.widget",
+        "License": "MIT",
+        "Name": "KStage",
+        "Name[es]": "KStage",
+        "Version": "0.7.0",
+        "Website": "https://github.com/Pdamg10/KStage"
+    },
+    "X-Plasma-API": "declarativeappletscript",
+    "X-Plasma-API-Minimum-Version": "6.0",
+    "X-Plasma-MainScript": "ui/main.qml"
+}

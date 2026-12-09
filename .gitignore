@@ -1,0 +1,22 @@
+# KDE Plasma / QML / Build artifacts
+*.plasmoid
+*.qmlc
+*.jsc
+build/
+dist/
+
+# Python / caches
+__pycache__/
+*.py[cod]
+.venv/
+
+# Editor / OS
+.DS_Store
+*.swp
+*~
+
+# Large user media samples kept locally during testing
+assets/local/
+*.mp4
+*.webm
+*.mkv

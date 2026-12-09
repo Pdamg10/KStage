@@ -1,0 +1,1297 @@
+import QtQuick
+import "../components"
+
+Item {
+    id: root
+
+    property string petName: "Kumo"
+    // "kumo" | any pixel-art id from pixelPets.js ("cat", "dog", "fox", ...) | "custom"
+    property string avatarMode: "kumo"
+    property string customImagePath: ""
+    property int petSize: 88
+    property bool autoWander: true
+    property bool reactToHealth: true
+    property bool reactToMusic: true
+    property bool showBubbles: true
+
+    // Live signals from HealthEngine & MusicBridge
+    property string healthMood: "calm" // "calm" | "charging" | "heavy" | "hot" | "low_battery"
+    property int healthTempC: -1
+    property bool musicPlaying: false
+
+    property string uiFontFamily: ""
+    property color textColor: "#f8fafc"
+    property color accentColor: "#c4b5fd"
+
+    // Physics & animation state
+    property real petX: 0
+    property real petY: 0
+    property real vx: 0
+    property real vy: 0
+    property bool initializedPos: false
+    property bool isGrabbed: false
+    property bool isLifted: false
+    property bool isAirborne: false
+    property bool facingRight: true
+    property bool isBlinking: false
+    property real liftTilt: 0
+    property real squashX: 1.0
+    property real squashY: 1.0
+    property real spinAngle: 0
+    property real grooveOffsetY: 0
+    property real walkBobY: 0
+    property real dropPeakY: 0
+    property int walkStep: 0
+
+    // Reaction & bubble state
+    property string reactionState: "none" // "none" | "happy" | "love" | "wink" | "cheeky" | "cool" | "surprised" | "shy" | "grumpy" | "proud" | "curious" | "spin" | "excited" | "sleepy" | "landed" | "dizzy" | "tickled"
+    property string bubbleText: ""
+    property int lastReactionIndex: -1
+    property int lastIdleActionIndex: -1
+    property int rapidPokeCount: 0
+    property double lastPokeMs: 0
+    property int lookStepsRemaining: 0
+
+    // Auto-fit pet size if desktop widget box is compact so Kumo is ALWAYS visible
+    readonly property real effectivePetSize: height > 0
+        ? Math.max(44, Math.min(petSize, height - 10))
+        : petSize
+    readonly property bool isPixelAvatar: avatarMode !== "kumo" && avatarMode !== "custom"
+
+    readonly property real floorY: Math.max(0, height - effectivePetSize - 6)
+    readonly property real maxX: Math.max(0, width - effectivePetSize)
+    readonly property real altitude: Math.max(0, floorY - petY)
+
+    readonly property bool isGrooving: reactToMusic && musicPlaying && !isLifted && !isAirborne && reactionState === "none"
+
+    readonly property string effectiveExpression: {
+        if (isLifted) return "lifted"
+        if (isAirborne) return "falling"
+        if (reactionState !== "none") return reactionState
+        if (reactToHealth) {
+            if (healthMood === "hot") return "hot"
+            if (healthMood === "low_battery") return "low_battery"
+            if (healthMood === "heavy") return "heavy"
+        }
+        if (isGrooving) return "music"
+        return "idle"
+    }
+
+    function toFileUrl(rawPath) {
+        const s = (rawPath || "").trim()
+        if (!s) return ""
+        if (s.startsWith("file://") || s.startsWith("http://") || s.startsWith("https://")) {
+            return s
+        }
+        return "file://" + s
+    }
+
+    function ensureBounds() {
+        if (width <= 0 || height <= 0) return
+        if (!initializedPos) {
+            petX = Math.round(maxX * 0.5)
+            petY = floorY
+            initializedPos = true
+            return
+        }
+        petX = Math.max(0, Math.min(maxX, petX))
+        if (!isLifted && !isAirborne) {
+            petY = floorY
+        } else {
+            petY = Math.max(0, Math.min(floorY, petY))
+        }
+    }
+
+    function showBubble(msg, durationMs) {
+        if (!showBubbles || !msg) return
+        bubbleText = msg
+        bubbleHideTimer.interval = durationMs || 2200
+        bubbleHideTimer.restart()
+    }
+
+    function triggerSquash(sx, sy) {
+        squashAnim.stop()
+        squashX = sx
+        squashY = sy
+        squashAnim.restart()
+    }
+
+    function triggerPokeReaction() {
+        const now = Date.now()
+        if (now - lastPokeMs < 1100) {
+            rapidPokeCount += 1
+        } else {
+            rapidPokeCount = 1
+        }
+        lastPokeMs = now
+
+        // Easter egg for rapid pokes
+        if (rapidPokeCount >= 4) {
+            rapidPokeCount = 0
+            reactionState = "tickled"
+            showBubble("¡jajaja! ✦", 2300)
+            triggerSquash(1.18, 0.84)
+            vy = -280
+            vx = (Math.random() - 0.5) * 140
+            dropPeakY = petY
+            isAirborne = true
+            reactionResetTimer.interval = 2100
+            reactionResetTimer.restart()
+            return
+        }
+
+        const reactions = [
+            { id: "happy", bubble: "♥", hopVy: -240, spin: false },
+            { id: "love", bubble: "♥♥", hopVy: -250, spin: false },
+            { id: "wink", bubble: ";)", hopVy: -180, spin: false },
+            { id: "cheeky", bubble: ":P", hopVy: -210, spin: false },
+            { id: "cool", bubble: "B)", hopVy: -150, spin: false },
+            { id: "surprised", bubble: "!?", hopVy: -310, spin: false },
+            { id: "shy", bubble: "///", hopVy: -150, spin: false },
+            { id: "grumpy", bubble: "¡ey!", hopVy: -170, spin: false },
+            { id: "proud", bubble: "✦", hopVy: -140, spin: false },
+            { id: "spin", bubble: "★", hopVy: -320, spin: true },
+            { id: "dizzy", bubble: "@_@", hopVy: -190, spin: true },
+            { id: "sleepy", bubble: "zZz", hopVy: 0, spin: false }
+        ]
+
+        let idx = Math.floor(Math.random() * reactions.length)
+        if (idx === lastReactionIndex) {
+            idx = (idx + 1) % reactions.length
+        }
+        lastReactionIndex = idx
+        const chosen = reactions[idx]
+
+        reactionState = chosen.id
+        showBubble(chosen.bubble, 2000)
+
+        if (chosen.hopVy < 0 && !isAirborne) {
+            triggerSquash(0.86, 1.16)
+            vy = chosen.hopVy
+            vx = (Math.random() - 0.5) * 90
+            dropPeakY = petY
+            isAirborne = true
+        } else {
+            triggerSquash(1.14, 0.88)
+        }
+
+        if (chosen.spin) {
+            spinAnim.restart()
+        }
+
+        reactionResetTimer.interval = 1900
+        reactionResetTimer.restart()
+    }
+
+    function triggerSpontaneousAction(fromArrival) {
+        if (isGrabbed || isLifted || isAirborne || reactionState !== "none") return
+        // Do not override urgent laptop-health warnings with random chatter
+        if (reactToHealth && (healthMood === "hot" || healthMood === "low_battery")) return
+
+        const actions = [
+            { id: "curious", bubble: "?", duration: 2400, type: "look" },
+            { id: "happy", bubble: "♥", duration: 2200, type: "bounce" },
+            { id: "wink", bubble: ";)", duration: 2300, type: "wiggle" },
+            { id: "love", bubble: "♥♥", duration: 2400, type: "bounce" },
+            { id: "proud", bubble: "✦", duration: 2500, type: "stretch" },
+            { id: "sleepy", bubble: "zZz", duration: 3000, type: "cozy" },
+            { id: "cheeky", bubble: ":P", duration: 2300, type: "wiggle" },
+            { id: "cool", bubble: "B)", duration: 2800, type: "stretch" },
+            { id: "shy", bubble: "///", duration: 2100, type: "cozy" },
+            { id: "excited", bubble: "★", duration: 2100, type: "minihop" },
+            { id: "spin", bubble: "✦", duration: 2000, type: "spin" },
+            { id: "grumpy", bubble: "hmph", duration: 2100, type: "wiggle" },
+            { id: "surprised", bubble: "!", duration: 1800, type: "minihop" }
+        ]
+
+        // On stroll arrival, cycle through the richer calm/expressive poses (first 8)
+        const poolSize = fromArrival ? 8 : actions.length
+        let idx = Math.floor(Math.random() * poolSize)
+        if (idx === lastIdleActionIndex) {
+            idx = (idx + 1) % poolSize
+        }
+        lastIdleActionIndex = idx
+        const act = actions[idx]
+
+        reactionState = act.id
+        if (act.bubble) {
+            showBubble(act.bubble, act.duration)
+        }
+
+        if (act.type === "look") {
+            lookStepsRemaining = 2
+            facingRight = !facingRight
+            triggerSquash(1.06, 0.95)
+            lookAroundTimer.restart()
+        } else if (act.type === "bounce") {
+            triggerSquash(1.14, 0.87)
+        } else if (act.type === "cozy") {
+            triggerSquash(1.15, 0.86)
+        } else if (act.type === "wiggle") {
+            triggerSquash(0.92, 1.09)
+        } else if (act.type === "stretch") {
+            triggerSquash(0.86, 1.17)
+        } else if (act.type === "spin") {
+            triggerSquash(0.88, 1.14)
+            spinAnim.restart()
+            if (!isAirborne) {
+                vy = -245
+                vx = 0
+                dropPeakY = petY
+                isAirborne = true
+            }
+        } else if (act.type === "minihop") {
+            triggerSquash(0.87, 1.15)
+            if (!isAirborne) {
+                vy = -220
+                vx = (facingRight ? 1 : -1) * (35 + Math.random() * 45)
+                dropPeakY = petY
+                isAirborne = true
+            }
+        }
+
+        reactionResetTimer.interval = act.duration
+        reactionResetTimer.restart()
+    }
+
+    function startAutonomousStroll() {
+        if (maxX <= 14 || isGrabbed || isLifted || isAirborne) return
+
+        // Pick a genuine destination across the stage so the pet explores the whole zone
+        let targetX = Math.random() * maxX
+        const minTravel = Math.min(maxX * 0.45, Math.max(28, maxX * 0.24))
+        if (Math.abs(targetX - petX) < minTravel) {
+            // Head toward whichever side has more open room
+            const spaceRight = maxX - petX
+            const spaceLeft = petX
+            if (spaceRight >= spaceLeft) {
+                targetX = Math.min(maxX, petX + minTravel + Math.random() * Math.max(10, spaceRight - minTravel))
+            } else {
+                targetX = Math.max(0, petX - minTravel - Math.random() * Math.max(10, spaceLeft - minTravel))
+            }
+        }
+
+        const dist = Math.abs(targetX - petX)
+        if (dist < 10) return
+
+        facingRight = targetX >= petX
+        wanderMoveAnim.duration = Math.max(580, Math.min(2300, Math.round(dist * 9.5)))
+        wanderMoveAnim.to = Math.round(targetX)
+        wanderMoveAnim.restart()
+        triggerSquash(1.07, 0.94)
+    }
+
+    function startAutonomousHop() {
+        if (maxX <= 20 || isGrabbed || isLifted || isAirborne) return
+        const goRight = (petX < maxX * 0.25) ? true : ((petX > maxX * 0.75) ? false : Math.random() < 0.5)
+        facingRight = goRight
+        vx = (goRight ? 1 : -1) * (95 + Math.random() * 85)
+        vy = -(225 + Math.random() * 75)
+        dropPeakY = petY
+        triggerSquash(0.86, 1.16)
+        isAirborne = true
+        if (Math.random() < 0.45) {
+            showBubble("♪", 1300)
+        }
+    }
+
+    onWidthChanged: ensureBounds()
+    onHeightChanged: ensureBounds()
+    onPetSizeChanged: ensureBounds()
+    Component.onCompleted: ensureBounds()
+
+    onHealthMoodChanged: {
+        if (!reactToHealth || isLifted || isAirborne) return
+        if (healthMood === "hot") {
+            const t = healthTempC > 0 ? (" " + healthTempC + "°C") : ""
+            showBubble("~calor~" + t, 3600)
+        } else if (healthMood === "low_battery") {
+            showBubble("batería baja...", 3600)
+        } else if (healthMood === "heavy") {
+            showBubble("¡a tope!", 2600)
+        }
+    }
+
+    // Strict Idle = 0 FPS physics loop: ONLY runs while Kumo is falling/bouncing
+    FrameAnimation {
+        id: physicsLoop
+        running: root.isAirborne && !root.isLifted
+        onTriggered: {
+            const dt = Math.min(0.035, Math.max(0.004, frameTime))
+            const gravity = 1650.0
+
+            root.vy += gravity * dt
+            root.petX += root.vx * dt
+            root.petY += root.vy * dt
+
+            if (root.petY < root.dropPeakY) {
+                root.dropPeakY = root.petY
+            }
+
+            // Soft bounce off left/right stage walls
+            if (root.petX <= 0) {
+                root.petX = 0
+                root.vx = Math.abs(root.vx) * 0.55
+                root.facingRight = true
+            } else if (root.petX >= root.maxX) {
+                root.petX = root.maxX
+                root.vx = -Math.abs(root.vx) * 0.55
+                root.facingRight = false
+            }
+
+            // Ceiling clamp
+            if (root.petY < 0) {
+                root.petY = 0
+                root.vy = Math.abs(root.vy) * 0.35
+            }
+
+            // Floor landing + squash/bounce
+            if (root.petY >= root.floorY) {
+                root.petY = root.floorY
+                const impact = Math.abs(root.vy)
+
+                if (impact > 210) {
+                    const squashRatio = Math.min(0.28, impact / 2200)
+                    root.triggerSquash(1.0 + squashRatio, 1.0 - squashRatio * 0.9)
+                    root.vy = -impact * 0.36
+                    root.vx = root.vx * 0.72
+                } else {
+                    const fallDistance = root.floorY - root.dropPeakY
+                    root.vy = 0
+                    root.vx = 0
+                    root.isAirborne = false
+                    root.liftTilt = 0
+
+                    if (fallDistance > 55 && root.reactionState === "none") {
+                        root.triggerSquash(1.22, 0.78)
+                        root.reactionState = "landed"
+                        root.showBubble("¡plop!", 1400)
+                        reactionResetTimer.interval = 1100
+                        reactionResetTimer.restart()
+                    } else {
+                        root.triggerSquash(1.10, 0.90)
+                    }
+                }
+            }
+        }
+    }
+
+    // Smooth spring return for squash-and-stretch
+    ParallelAnimation {
+        id: squashAnim
+        NumberAnimation {
+            target: root
+            property: "squashX"
+            to: 1.0
+            duration: 340
+            easing.type: Easing.OutElastic
+            easing.amplitude: 0.7
+            easing.period: 0.45
+        }
+        NumberAnimation {
+            target: root
+            property: "squashY"
+            to: 1.0
+            duration: 340
+            easing.type: Easing.OutElastic
+            easing.amplitude: 0.7
+            easing.period: 0.45
+        }
+    }
+
+    // Playful 360° spin reaction
+    SequentialAnimation {
+        id: spinAnim
+        NumberAnimation {
+            target: root
+            property: "spinAngle"
+            from: 0
+            to: 360
+            duration: 460
+            easing.type: Easing.OutCubic
+        }
+        PropertyAction {
+            target: root
+            property: "spinAngle"
+            value: 0
+        }
+    }
+
+    // Gentle rhythmic bounce ONLY while music is actively playing
+    SequentialAnimation {
+        id: musicGrooveAnim
+        running: root.isGrooving
+        loops: Animation.Infinite
+
+        NumberAnimation {
+            target: root
+            property: "grooveOffsetY"
+            to: -7
+            duration: 280
+            easing.type: Easing.OutQuad
+        }
+        NumberAnimation {
+            target: root
+            property: "grooveOffsetY"
+            to: 0
+            duration: 280
+            easing.type: Easing.InQuad
+        }
+
+        onRunningChanged: {
+            if (!running) {
+                root.grooveOffsetY = 0
+            }
+        }
+    }
+
+    // Autonomous roaming stroll across the stage (0 FPS when idle at rest)
+    NumberAnimation {
+        id: wanderMoveAnim
+        target: root
+        property: "petX"
+        duration: 1100
+        easing.type: Easing.InOutSine
+        onRunningChanged: {
+            if (!running) {
+                root.walkStep = 0
+                root.walkBobY = 0
+                // Frequently show an expressive face upon arriving at a new spot
+                if (root.autoWander && !root.isGrabbed && !root.isLifted && !root.isAirborne
+                    && root.reactionState === "none" && Math.random() < 0.48) {
+                    root.triggerSpontaneousAction(true)
+                }
+            }
+        }
+    }
+
+    // Subtle rhythmic step bounce ONLY while actively walking (0 FPS when stopped)
+    SequentialAnimation {
+        id: walkBobAnim
+        running: wanderMoveAnim.running
+        loops: Animation.Infinite
+
+        NumberAnimation {
+            target: root
+            property: "walkBobY"
+            to: -3.5
+            duration: 150
+            easing.type: Easing.OutQuad
+        }
+        NumberAnimation {
+            target: root
+            property: "walkBobY"
+            to: 0
+            duration: 150
+            easing.type: Easing.InQuad
+        }
+
+        onRunningChanged: {
+            if (!running) {
+                root.walkBobY = 0
+            }
+        }
+    }
+
+    Timer {
+        id: walkStepTimer
+        interval: 155
+        repeat: true
+        running: wanderMoveAnim.running && root.isPixelAvatar
+        onTriggered: root.walkStep = (root.walkStep === 0 ? 1 : 0)
+    }
+
+    Timer {
+        id: lookAroundTimer
+        interval: 680
+        repeat: true
+        running: false
+        onTriggered: {
+            if (root.isGrabbed || root.isLifted || root.lookStepsRemaining <= 0) {
+                stop()
+                return
+            }
+            root.facingRight = !root.facingRight
+            root.lookStepsRemaining -= 1
+            if (root.lookStepsRemaining <= 0) {
+                stop()
+            }
+        }
+    }
+
+    // Autonomous AI scheduler: strolls across the zone, hops playfully, & makes spontaneous expressions
+    // Strict Idle = 0 FPS between discrete actions
+    Timer {
+        id: wanderTimer
+        interval: 2600
+        repeat: true
+        running: root.autoWander && !root.isGrabbed && !root.isLifted && !root.isAirborne && !wanderMoveAnim.running
+        onTriggered: {
+            // Next action in 3.6–7.8 seconds (calm, organic rhythm)
+            interval = 3600 + Math.floor(Math.random() * 4200)
+            if (root.reactionState !== "none" || root.healthMood === "low_battery") {
+                return
+            }
+
+            const canMove = root.maxX > 18
+            const roll = Math.random()
+            if (canMove && roll < 0.44) {
+                root.startAutonomousStroll()
+            } else if (canMove && roll < 0.58) {
+                root.startAutonomousHop()
+            } else {
+                root.triggerSpontaneousAction(false)
+            }
+        }
+    }
+
+    // Natural eye blink (low-frequency timer)
+    Timer {
+        id: blinkScheduler
+        interval: 4600
+        repeat: true
+        running: (root.avatarMode === "kumo" || root.isPixelAvatar) && !root.isLifted
+        onTriggered: {
+            interval = 3800 + Math.floor(Math.random() * 3400)
+            if (root.effectiveExpression === "idle" || root.effectiveExpression === "music") {
+                root.isBlinking = true
+                blinkEndTimer.restart()
+            }
+        }
+    }
+
+    Timer {
+        id: blinkEndTimer
+        interval: 135
+        repeat: false
+        onTriggered: root.isBlinking = false
+    }
+
+    Timer {
+        id: reactionResetTimer
+        interval: 1800
+        repeat: false
+        onTriggered: root.reactionState = "none"
+    }
+
+    Timer {
+        id: bubbleHideTimer
+        interval: 2200
+        repeat: false
+        onTriggered: root.bubbleText = ""
+    }
+
+    // Soft elliptical floor shadow beneath Kumo (shrinks as Kumo rises!)
+    Rectangle {
+        id: floorShadow
+        readonly property real heightFactor: Math.max(0.35, 1.0 - (root.altitude / Math.max(120, root.height)))
+        width: root.effectivePetSize * 0.68 * heightFactor
+        height: Math.max(5, root.effectivePetSize * 0.13 * heightFactor)
+        radius: height / 2
+        x: root.petX + (root.effectivePetSize - width) / 2
+        y: root.floorY + root.effectivePetSize - height * 0.45
+        color: Qt.rgba(0, 0, 0, 0.34 * heightFactor)
+    }
+
+    // Discreet floating emotion / status bubble above pet (adapts style to pixel-art vs vector)
+    Rectangle {
+        id: speechBubble
+        visible: opacity > 0.01
+        opacity: (root.showBubbles && root.bubbleText.length > 0) ? 1.0 : 0.0
+        implicitWidth: bubbleLabel.implicitWidth + 16
+        implicitHeight: bubbleLabel.implicitHeight + 8
+        radius: root.isPixelAvatar ? 3 : Math.round(implicitHeight / 2)
+        x: Math.max(4, Math.min(root.width - width - 4, root.petX + (root.effectivePetSize - width) / 2))
+        y: Math.max(2, root.petY + root.grooveOffsetY + root.walkBobY - height - 6)
+        z: 10
+        color: Qt.rgba(0.06, 0.07, 0.13, root.isPixelAvatar ? 0.88 : 0.78)
+        border.width: root.isPixelAvatar ? 2 : 1
+        border.color: Qt.rgba(root.accentColor.r, root.accentColor.g, root.accentColor.b, root.isPixelAvatar ? 0.72 : 0.48)
+
+        Behavior on opacity {
+            NumberAnimation {
+                duration: 180
+                easing.type: Easing.OutCubic
+            }
+        }
+
+        Text {
+            id: bubbleLabel
+            anchors.centerIn: parent
+            text: root.bubbleText
+            color: root.textColor
+            font.family: root.isPixelAvatar ? "monospace" : root.uiFontFamily
+            font.pointSize: root.isPixelAvatar ? 8.5 : 9
+            font.weight: Font.Bold
+        }
+    }
+
+    // Floating musical notes that organically appear, drift upward, and fade out in the air while grooving
+    // Strict Idle = 0 FPS: animations ONLY run while root.isGrooving is true
+    Repeater {
+        id: musicNotesRepeater
+        model: 4
+
+        Text {
+            id: musicNote
+            required property int index
+
+            readonly property var glyphs: ["♪", "♫", "♬", "♩"]
+            readonly property real sideSign: (index % 2 === 0) ? 1 : -1
+
+            property real progress: 0
+            property real spawnOffsetX: sideSign > 0 ? 0.72 : 0.16
+            property real targetDriftX: sideSign * 14
+            property real targetDriftY: -34
+            property real swayAmp: sideSign * 6
+            property real noteTilt: sideSign * 11
+            property string noteGlyph: glyphs[index % glyphs.length]
+
+            // Smooth ease-out rise + soft air sway + appear-linger-fade opacity curve
+            readonly property real easedRise: 1.0 - Math.pow(1.0 - progress, 2.4)
+            readonly property real noteOpacity: {
+                if (!root.isGrooving || progress <= 0.001 || progress >= 0.999) return 0
+                if (progress < 0.22) return (progress / 0.22) * 0.94
+                if (progress < 0.56) return 0.94
+                return Math.max(0, ((1.0 - progress) / 0.44) * 0.94)
+            }
+            readonly property real noteScale: {
+                if (progress < 0.26) return 0.62 + (progress / 0.26) * 0.46
+                return 1.08 - ((progress - 0.26) / 0.74) * 0.26
+            }
+
+            visible: noteOpacity > 0.01
+            text: noteGlyph
+            color: (index % 2 === 0) ? root.accentColor : Qt.tint(root.textColor, Qt.rgba(root.accentColor.r, root.accentColor.g, root.accentColor.b, 0.45))
+            font.pointSize: (index % 2 === 0) ? 12 : 10.5
+            font.weight: Font.Bold
+            opacity: noteOpacity
+            scale: noteScale
+            rotation: -noteTilt * 0.55 + noteTilt * 1.55 * progress
+            z: 9
+
+            x: Math.max(4, Math.min(root.width - width - 4,
+                root.petX + root.effectivePetSize * spawnOffsetX
+                + targetDriftX * progress
+                + Math.sin(progress * Math.PI * 1.6) * swayAmp))
+            y: Math.max(2, root.petY + root.grooveOffsetY + root.walkBobY - 4 + targetDriftY * easedRise)
+
+            SequentialAnimation {
+                id: noteCycleAnim
+                running: root.isGrooving
+                loops: Animation.Infinite
+
+                PauseAnimation {
+                    duration: musicNote.index * 680
+                }
+
+                ScriptAction {
+                    script: {
+                        musicNote.spawnOffsetX = musicNote.sideSign > 0
+                            ? (0.64 + Math.random() * 0.24)
+                            : (0.04 + Math.random() * 0.24)
+                        musicNote.targetDriftX = musicNote.sideSign * (10 + Math.random() * 14)
+                        musicNote.targetDriftY = -(26 + Math.random() * 18)
+                        musicNote.swayAmp = musicNote.sideSign * (4 + Math.random() * 5)
+                        musicNote.noteTilt = musicNote.sideSign * (7 + Math.random() * 10)
+                        musicNote.noteGlyph = musicNote.glyphs[Math.floor(Math.random() * musicNote.glyphs.length)]
+                    }
+                }
+
+                NumberAnimation {
+                    target: musicNote
+                    property: "progress"
+                    from: 0.0
+                    to: 1.0
+                    duration: 1600
+                    easing.type: Easing.Linear
+                }
+
+                PropertyAction {
+                    target: musicNote
+                    property: "progress"
+                    value: 0.0
+                }
+
+                PauseAnimation {
+                    duration: (3 - musicNote.index) * 680
+                }
+
+                onRunningChanged: {
+                    if (!running) {
+                        musicNote.progress = 0.0
+                    }
+                }
+            }
+        }
+    }
+
+    // Interactive Pet Container (Kumo, Pixel-Art Animal, or Custom Sprite/GIF)
+    Item {
+        id: petActor
+        width: root.effectivePetSize
+        height: root.effectivePetSize
+        x: root.petX
+        y: root.petY + root.grooveOffsetY + root.walkBobY
+        z: 5
+
+        transform: [
+            Scale {
+                origin.x: petActor.width / 2
+                origin.y: petActor.height
+                xScale: root.squashX
+                yScale: root.squashY
+            },
+            Rotation {
+                origin.x: petActor.width / 2
+                origin.y: petActor.height * 0.25
+                angle: root.isLifted ? root.liftTilt : root.spinAngle
+            }
+        ]
+
+        // Option A: Built-in Lightweight Vector Kumo (Cloud Spirit — 0 KB textures)
+        Item {
+            id: builtInKumo
+            anchors.fill: parent
+            visible: root.avatarMode === "kumo"
+                || (root.avatarMode === "custom" && customAvatarLoader.status !== Loader.Ready)
+
+            readonly property real u: width / 100.0
+            readonly property color cloudBase: Qt.rgba(0.96, 0.97, 1.0, 0.97)
+            readonly property color cloudTint: Qt.tint(cloudBase, Qt.rgba(root.accentColor.r, root.accentColor.g, root.accentColor.b, 0.14))
+            readonly property color outlineColor: Qt.rgba(root.accentColor.r, root.accentColor.g, root.accentColor.b, 0.55)
+            readonly property color eyeColor: "#1e1b2e"
+
+            // Cute headphones band when grooving to music!
+            Rectangle {
+                visible: root.effectiveExpression === "music"
+                x: 16 * builtInKumo.u
+                y: 12 * builtInKumo.u
+                width: 68 * builtInKumo.u
+                height: 46 * builtInKumo.u
+                radius: 34 * builtInKumo.u
+                color: "transparent"
+                border.width: Math.max(2.5, 4 * builtInKumo.u)
+                border.color: root.accentColor
+            }
+
+            // Little fluffy ears / cloud tufts
+            Rectangle {
+                x: 20 * builtInKumo.u
+                y: 16 * builtInKumo.u
+                width: 24 * builtInKumo.u
+                height: 24 * builtInKumo.u
+                radius: width / 2
+                color: builtInKumo.cloudTint
+                border.width: Math.max(1, 1.6 * builtInKumo.u)
+                border.color: builtInKumo.outlineColor
+            }
+            Rectangle {
+                x: 56 * builtInKumo.u
+                y: 16 * builtInKumo.u
+                width: 24 * builtInKumo.u
+                height: 24 * builtInKumo.u
+                radius: width / 2
+                color: builtInKumo.cloudTint
+                border.width: Math.max(1, 1.6 * builtInKumo.u)
+                border.color: builtInKumo.outlineColor
+            }
+
+            // Side cloud puffs
+            Rectangle {
+                x: 8 * builtInKumo.u
+                y: 40 * builtInKumo.u
+                width: 34 * builtInKumo.u
+                height: 34 * builtInKumo.u
+                radius: width / 2
+                color: builtInKumo.cloudTint
+                border.width: Math.max(1, 1.5 * builtInKumo.u)
+                border.color: builtInKumo.outlineColor
+            }
+            Rectangle {
+                x: 58 * builtInKumo.u
+                y: 40 * builtInKumo.u
+                width: 34 * builtInKumo.u
+                height: 34 * builtInKumo.u
+                radius: width / 2
+                color: builtInKumo.cloudTint
+                border.width: Math.max(1, 1.5 * builtInKumo.u)
+                border.color: builtInKumo.outlineColor
+            }
+
+            // Main fluffy Kumo cloud body
+            Rectangle {
+                id: kumoBody
+                x: 15 * builtInKumo.u
+                y: 22 * builtInKumo.u
+                width: 70 * builtInKumo.u
+                height: 62 * builtInKumo.u
+                radius: 30 * builtInKumo.u
+                color: builtInKumo.cloudTint
+                border.width: Math.max(1.2, 1.8 * builtInKumo.u)
+                border.color: builtInKumo.outlineColor
+            }
+
+            // Soft inner merge mask so cloud puffs blend seamlessly
+            Rectangle {
+                x: 17 * builtInKumo.u
+                y: 26 * builtInKumo.u
+                width: 66 * builtInKumo.u
+                height: 54 * builtInKumo.u
+                radius: 26 * builtInKumo.u
+                color: builtInKumo.cloudTint
+            }
+
+            // Headphone ear-cups when grooving
+            Rectangle {
+                visible: root.effectiveExpression === "music"
+                x: 9 * builtInKumo.u
+                y: 41 * builtInKumo.u
+                width: 11 * builtInKumo.u
+                height: 19 * builtInKumo.u
+                radius: 5 * builtInKumo.u
+                color: root.accentColor
+            }
+            Rectangle {
+                visible: root.effectiveExpression === "music"
+                x: 80 * builtInKumo.u
+                y: 41 * builtInKumo.u
+                width: 11 * builtInKumo.u
+                height: 19 * builtInKumo.u
+                radius: 5 * builtInKumo.u
+                color: root.accentColor
+            }
+
+            // Little dangling feet (drop lower when lifted!)
+            Rectangle {
+                x: 31 * builtInKumo.u
+                y: (root.isLifted ? 82 : 78) * builtInKumo.u
+                width: 12 * builtInKumo.u
+                height: (root.isLifted ? 14 : 10) * builtInKumo.u
+                radius: 6 * builtInKumo.u
+                color: builtInKumo.cloudTint
+                border.width: Math.max(1, 1.3 * builtInKumo.u)
+                border.color: builtInKumo.outlineColor
+            }
+            Rectangle {
+                x: 57 * builtInKumo.u
+                y: (root.isLifted ? 82 : 78) * builtInKumo.u
+                width: 12 * builtInKumo.u
+                height: (root.isLifted ? 14 : 10) * builtInKumo.u
+                radius: 6 * builtInKumo.u
+                color: builtInKumo.cloudTint
+                border.width: Math.max(1, 1.3 * builtInKumo.u)
+                border.color: builtInKumo.outlineColor
+            }
+
+            // Soft rosy cheeks
+            Rectangle {
+                x: 24 * builtInKumo.u
+                y: 55 * builtInKumo.u
+                width: 11 * builtInKumo.u
+                height: 6 * builtInKumo.u
+                radius: 3 * builtInKumo.u
+                color: (root.effectiveExpression === "shy" || root.effectiveExpression === "hot" || root.effectiveExpression === "love" || root.effectiveExpression === "tickled")
+                    ? Qt.rgba(0.98, 0.45, 0.56, 0.76)
+                    : Qt.rgba(0.98, 0.62, 0.72, 0.45)
+            }
+            Rectangle {
+                x: 65 * builtInKumo.u
+                y: 55 * builtInKumo.u
+                width: 11 * builtInKumo.u
+                height: 6 * builtInKumo.u
+                radius: 3 * builtInKumo.u
+                color: (root.effectiveExpression === "shy" || root.effectiveExpression === "hot" || root.effectiveExpression === "love" || root.effectiveExpression === "tickled")
+                    ? Qt.rgba(0.98, 0.45, 0.56, 0.76)
+                    : Qt.rgba(0.98, 0.62, 0.72, 0.45)
+            }
+
+            // Face Layer (shifts slightly toward facing direction)
+            Item {
+                id: faceGroup
+                anchors.fill: parent
+                x: root.facingRight ? (2 * builtInKumo.u) : (-2 * builtInKumo.u)
+
+                Behavior on x {
+                    NumberAnimation { duration: 160; easing.type: Easing.OutQuad }
+                }
+
+                // Standard / Blinking / Surprised Eyes
+                Item {
+                    visible: root.effectiveExpression === "idle"
+                        || root.effectiveExpression === "curious"
+                        || root.effectiveExpression === "lifted"
+                        || root.effectiveExpression === "falling"
+                        || root.effectiveExpression === "surprised"
+                        || root.effectiveExpression === "heavy"
+                        || root.effectiveExpression === "hot"
+                    anchors.fill: parent
+
+                    readonly property real eyeW: (root.effectiveExpression === "surprised" || root.effectiveExpression === "lifted")
+                        ? 10.5 * builtInKumo.u
+                        : 8.5 * builtInKumo.u
+                    readonly property real eyeH: root.isBlinking
+                        ? 2.2 * builtInKumo.u
+                        : ((root.effectiveExpression === "surprised" || root.effectiveExpression === "lifted")
+                            ? 11.5 * builtInKumo.u
+                            : 9.5 * builtInKumo.u)
+
+                    Rectangle {
+                        x: 33 * builtInKumo.u - width / 2
+                        y: 48 * builtInKumo.u - height / 2
+                        width: parent.eyeW
+                        height: parent.eyeH
+                        radius: height / 2
+                        color: builtInKumo.eyeColor
+
+                        Rectangle {
+                            visible: !root.isBlinking
+                            x: 2 * builtInKumo.u
+                            y: 1.6 * builtInKumo.u
+                            width: 2.8 * builtInKumo.u
+                            height: 2.8 * builtInKumo.u
+                            radius: width / 2
+                            color: "#ffffff"
+                        }
+                    }
+
+                    Rectangle {
+                        x: 67 * builtInKumo.u - width / 2
+                        y: 48 * builtInKumo.u - height / 2
+                        width: parent.eyeW
+                        height: parent.eyeH
+                        radius: height / 2
+                        color: builtInKumo.eyeColor
+
+                        Rectangle {
+                            visible: !root.isBlinking
+                            x: 2 * builtInKumo.u
+                            y: 1.6 * builtInKumo.u
+                            width: 2.8 * builtInKumo.u
+                            height: 2.8 * builtInKumo.u
+                            radius: width / 2
+                            color: "#ffffff"
+                        }
+                    }
+                }
+
+                // Expressive Text-Glyph Eyes for Happy / Love / Wink / Cheeky / Proud / Music / Shy / Grumpy / Sleepy / Dizzy / Tickled / Excited
+                Row {
+                    visible: root.effectiveExpression === "happy"
+                        || root.effectiveExpression === "love"
+                        || root.effectiveExpression === "wink"
+                        || root.effectiveExpression === "cheeky"
+                        || root.effectiveExpression === "proud"
+                        || root.effectiveExpression === "music"
+                        || root.effectiveExpression === "spin"
+                        || root.effectiveExpression === "excited"
+                        || root.effectiveExpression === "shy"
+                        || root.effectiveExpression === "grumpy"
+                        || root.effectiveExpression === "sleepy"
+                        || root.effectiveExpression === "low_battery"
+                        || root.effectiveExpression === "landed"
+                        || root.effectiveExpression === "dizzy"
+                        || root.effectiveExpression === "tickled"
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    y: 40 * builtInKumo.u
+                    spacing: 16 * builtInKumo.u
+
+                    readonly property string leftEye: {
+                        const e = root.effectiveExpression
+                        if (e === "happy" || e === "music") return "^"
+                        if (e === "love") return "♥"
+                        if (e === "wink") return "●"
+                        if (e === "cheeky") return ">"
+                        if (e === "proud") return "¬"
+                        if (e === "spin" || e === "excited") return "★"
+                        if (e === "shy" || e === "grumpy" || e === "tickled") return ">"
+                        if (e === "sleepy" || e === "low_battery") return "u"
+                        if (e === "landed" || e === "dizzy") return "@"
+                        return "^"
+                    }
+
+                    readonly property string rightEye: {
+                        const e = root.effectiveExpression
+                        if (e === "happy" || e === "music") return "^"
+                        if (e === "love") return "♥"
+                        if (e === "wink") return "<"
+                        if (e === "cheeky") return "●"
+                        if (e === "proud") return "¬"
+                        if (e === "spin" || e === "excited") return "★"
+                        if (e === "shy" || e === "grumpy" || e === "tickled") return "<"
+                        if (e === "sleepy" || e === "low_battery") return "u"
+                        if (e === "landed" || e === "dizzy") return "@"
+                        return "^"
+                    }
+
+                    readonly property color glyphColor: {
+                        const e = root.effectiveExpression
+                        if (e === "love") return "#f43f5e"
+                        if (e === "spin" || e === "excited") return "#f59e0b"
+                        return builtInKumo.eyeColor
+                    }
+
+                    Text {
+                        text: parent.leftEye
+                        color: parent.glyphColor
+                        font.pixelSize: Math.max(10, Math.round(15 * builtInKumo.u))
+                        font.weight: Font.Bold
+                    }
+                    Text {
+                        text: parent.rightEye
+                        color: parent.glyphColor
+                        font.pixelSize: Math.max(10, Math.round(15 * builtInKumo.u))
+                        font.weight: Font.Bold
+                    }
+                }
+
+                // Cool Sunglasses overlay on Kumo!
+                Item {
+                    visible: root.effectiveExpression === "cool"
+                    anchors.fill: parent
+
+                    Rectangle {
+                        x: 20 * builtInKumo.u
+                        y: 43 * builtInKumo.u
+                        width: 60 * builtInKumo.u
+                        height: 4 * builtInKumo.u
+                        radius: 2 * builtInKumo.u
+                        color: "#0f172a"
+                    }
+                    Rectangle {
+                        x: 23 * builtInKumo.u
+                        y: 42 * builtInKumo.u
+                        width: 22 * builtInKumo.u
+                        height: 13 * builtInKumo.u
+                        radius: 3.5 * builtInKumo.u
+                        color: "#0f172a"
+
+                        Rectangle {
+                            x: 3 * builtInKumo.u
+                            y: 2.5 * builtInKumo.u
+                            width: 7 * builtInKumo.u
+                            height: 2.5 * builtInKumo.u
+                            radius: 1 * builtInKumo.u
+                            color: "#e2e8f0"
+                        }
+                    }
+                    Rectangle {
+                        x: 55 * builtInKumo.u
+                        y: 42 * builtInKumo.u
+                        width: 22 * builtInKumo.u
+                        height: 13 * builtInKumo.u
+                        radius: 3.5 * builtInKumo.u
+                        color: "#0f172a"
+
+                        Rectangle {
+                            x: 3 * builtInKumo.u
+                            y: 2.5 * builtInKumo.u
+                            width: 7 * builtInKumo.u
+                            height: 2.5 * builtInKumo.u
+                            radius: 1 * builtInKumo.u
+                            color: "#e2e8f0"
+                        }
+                    }
+                }
+
+                // Mouth expression
+                Text {
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    y: 52 * builtInKumo.u
+                    color: builtInKumo.eyeColor
+                    font.pixelSize: Math.max(9, Math.round(13 * builtInKumo.u))
+                    font.weight: Font.DemiBold
+                    text: {
+                        const e = root.effectiveExpression
+                        if (e === "surprised" || e === "falling" || e === "lifted") return "o"
+                        if (e === "happy" || e === "love" || e === "music" || e === "spin" || e === "excited" || e === "tickled") return "◡"
+                        if (e === "wink" || e === "cool" || e === "proud") return "‿"
+                        if (e === "cheeky") return "ω"
+                        if (e === "grumpy") return "︿"
+                        if (e === "sleepy" || e === "low_battery") return "–"
+                        if (e === "hot") return "﹏"
+                        if (e === "landed" || e === "dizzy") return "~"
+                        if (e === "curious") return "·"
+                        return "ω"
+                    }
+                }
+
+                // Cute pink tongue when cheeky!
+                Rectangle {
+                    visible: root.effectiveExpression === "cheeky"
+                    x: 47 * builtInKumo.u
+                    y: 61 * builtInKumo.u
+                    width: 6.5 * builtInKumo.u
+                    height: 7.5 * builtInKumo.u
+                    radius: 3.2 * builtInKumo.u
+                    color: "#fb7185"
+                    border.width: Math.max(0.8, 1 * builtInKumo.u)
+                    border.color: builtInKumo.eyeColor
+                }
+
+                // Pure vector anger mark when grumpy (no mismatched system emoji)
+                Item {
+                    visible: root.effectiveExpression === "grumpy"
+                    x: 71 * builtInKumo.u
+                    y: 25 * builtInKumo.u
+                    width: 12 * builtInKumo.u
+                    height: 12 * builtInKumo.u
+
+                    Rectangle {
+                        x: 1 * builtInKumo.u
+                        y: 4.5 * builtInKumo.u
+                        width: 10 * builtInKumo.u
+                        height: 2.2 * builtInKumo.u
+                        radius: 1 * builtInKumo.u
+                        color: "#ef4444"
+                    }
+                    Rectangle {
+                        x: 4.5 * builtInKumo.u
+                        y: 1 * builtInKumo.u
+                        width: 2.2 * builtInKumo.u
+                        height: 10 * builtInKumo.u
+                        radius: 1 * builtInKumo.u
+                        color: "#ef4444"
+                    }
+                }
+
+                // Sweat droplet when laptop CPU temperature is high
+                Rectangle {
+                    visible: root.effectiveExpression === "hot"
+                    x: 73 * builtInKumo.u
+                    y: 30 * builtInKumo.u
+                    width: 6 * builtInKumo.u
+                    height: 9 * builtInKumo.u
+                    radius: 3 * builtInKumo.u
+                    color: "#38bdf8"
+                }
+            }
+        }
+
+        // Option B: Pixel-Art Character Catalog (lazy-loaded crisp 16x16 Canvas, 0 FPS at rest)
+        Loader {
+            id: pixelAvatarLoader
+            anchors.fill: parent
+            active: root.isPixelAvatar
+            sourceComponent: PixelPetCanvas {
+                speciesId: root.avatarMode
+                expression: root.effectiveExpression
+                isBlinking: root.isBlinking
+                facingRight: root.facingRight
+                walkStep: root.walkStep
+                accentColor: root.accentColor
+            }
+        }
+
+        // Option C: Custom User Sprite / Image / Animated GIF (lazy-loaded only when selected)
+        Loader {
+            id: customAvatarLoader
+            anchors.fill: parent
+            active: root.avatarMode === "custom" && root.customImagePath.trim().length > 0
+            sourceComponent: AnimatedImage {
+                source: root.toFileUrl(root.customImagePath)
+                fillMode: Image.PreserveAspectFit
+                smooth: true
+                asynchronous: true
+                cache: false
+                playing: true
+                mirror: !root.facingRight
+            }
+        }
+
+        // Grab / Drag / Throw / Poke Pointer Handler
+        MouseArea {
+            id: petMouse
+            anchors.fill: parent
+            acceptedButtons: Qt.LeftButton
+            cursorShape: root.isLifted ? Qt.ClosedHandCursor : Qt.OpenHandCursor
+
+            property real startGlobalX: 0
+            property real startGlobalY: 0
+            property real lastGlobalX: 0
+            property real lastGlobalY: 0
+            property double lastMoveMs: 0
+            property real movedDist: 0
+
+            onPressed: function(mouse) {
+                wanderMoveAnim.stop()
+                lookAroundTimer.stop()
+                physicsLoop.stop()
+                root.isAirborne = false
+                root.isGrabbed = true
+                root.isLifted = false
+                root.vx = 0
+                root.vy = 0
+                movedDist = 0
+
+                const pt = mapToItem(root, mouse.x, mouse.y)
+                startGlobalX = pt.x
+                startGlobalY = pt.y
+                lastGlobalX = pt.x
+                lastGlobalY = pt.y
+                lastMoveMs = Date.now()
+            }
+
+            onPositionChanged: function(mouse) {
+                if (!root.isGrabbed) return
+                const pt = mapToItem(root, mouse.x, mouse.y)
+                const dx = pt.x - lastGlobalX
+                const dy = pt.y - lastGlobalY
+                movedDist += Math.hypot(dx, dy)
+
+                if (!root.isLifted && movedDist >= 6) {
+                    root.isLifted = true
+                    root.reactionState = "none"
+                    root.showBubble("¡eh!", 900)
+                }
+
+                if (root.isLifted) {
+                    const now = Date.now()
+                    const dt = Math.max(0.008, (now - lastMoveMs) / 1000.0)
+                    const instVx = dx / dt
+                    const instVy = dy / dt
+                    root.vx = root.vx * 0.45 + instVx * 0.55
+                    root.vy = root.vy * 0.45 + instVy * 0.55
+                    root.vx = Math.max(-1100, Math.min(1100, root.vx))
+                    root.vy = Math.max(-1100, Math.min(900, root.vy))
+
+                    root.petX = Math.max(0, Math.min(root.maxX, root.petX + dx))
+                    root.petY = Math.max(0, Math.min(root.floorY, root.petY + dy))
+
+                    if (Math.abs(dx) > 0.8) {
+                        root.facingRight = dx > 0
+                    }
+                    // Gentle dangling sway opposite to horizontal drag
+                    root.liftTilt = Math.max(-24, Math.min(24, -root.vx * 0.028))
+                    lastMoveMs = now
+                }
+
+                lastGlobalX = pt.x
+                lastGlobalY = pt.y
+            }
+
+            onReleased: {
+                if (!root.isGrabbed) return
+                root.isGrabbed = false
+
+                if (!root.isLifted) {
+                    // Quick click / poke
+                    root.triggerPokeReaction()
+                } else {
+                    // Released from lift -> start gravity fall & throw!
+                    root.isLifted = false
+                    root.liftTilt = 0
+                    root.dropPeakY = root.petY
+                    root.isAirborne = true
+                }
+            }
+
+            onCanceled: {
+                root.isGrabbed = false
+                root.isLifted = false
+                root.liftTilt = 0
+                root.isAirborne = root.petY < root.floorY
+            }
+        }
+    }
+}

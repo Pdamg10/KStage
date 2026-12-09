@@ -1,0 +1,257 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<kcfg xmlns="http://www.kde.org/standards/kcfg/1.0"
+      xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+      xsi:schemaLocation="http://www.kde.org/standards/kcfg/1.0 http://www.kde.org/standards/kcfg/1.0/kcfg.xsd">
+    <kcfgfile name=""/>
+
+    <group name="Appearance">
+        <entry name="backdropStyle" type="String">
+            <label>Desktop backdrop style: none, glass, or tinted.</label>
+            <default>none</default>
+        </entry>
+        <entry name="backdropOpacity" type="Double">
+            <label>Opacity for glass or tinted backdrop (0.0 to 0.85).</label>
+            <default>0.32</default>
+        </entry>
+        <entry name="cornerRadius" type="Int">
+            <label>Corner radius in pixels when backdrop is enabled.</label>
+            <default>22</default>
+        </entry>
+        <entry name="textColor" type="String">
+            <label>Primary typography hex color (clock digits and base fallback).</label>
+            <default>#f8fafc</default>
+        </entry>
+        <entry name="dateColor" type="String">
+            <label>Optional hex color for weekday and date text (empty inherits primary text color).</label>
+            <default></default>
+        </entry>
+        <entry name="greetingColor" type="String">
+            <label>Optional hex color for greeting/subtitle and AM/PM indicator (empty inherits accent color).</label>
+            <default></default>
+        </entry>
+        <entry name="healthTextColor" type="String">
+            <label>Optional hex color for laptop health vitals text (empty inherits primary text color).</label>
+            <default></default>
+        </entry>
+        <entry name="musicTextColor" type="String">
+            <label>Optional hex color for music bar, pet bubbles, and stage UI labels (empty inherits primary text color).</label>
+            <default></default>
+        </entry>
+        <entry name="accentColor" type="String">
+            <label>Accent hex color for subtle highlights, borders, and musical notes.</label>
+            <default>#c4b5fd</default>
+        </entry>
+        <entry name="showQuickBar" type="Bool">
+            <label>Show discreet hover quick-switcher bar on the desktop to swap stage modes with one click.</label>
+            <default>true</default>
+        </entry>
+        <entry name="useTextShadow" type="Bool">
+            <label>Draw lightweight offset shadow under clock text for wallpaper readability.</label>
+            <default>true</default>
+        </entry>
+        <entry name="clockPosition" type="String">
+            <label>Vertical clock position inside the desktop stage: top, center, or bottom.</label>
+            <default>top</default>
+        </entry>
+        <entry name="uiFontFamily" type="String">
+            <label>Secondary font family for date, subtitle, laptop health, and modules (empty uses KDE system font).</label>
+            <default></default>
+        </entry>
+    </group>
+
+    <group name="Clock">
+        <entry name="showClock" type="Bool">
+            <label>Whether to display the clock, weekday, and date block.</label>
+            <default>true</default>
+        </entry>
+        <entry name="use24Hour" type="Bool">
+            <label>Use 24-hour format instead of 12-hour format.</label>
+            <default>false</default>
+        </entry>
+        <entry name="showSeconds" type="Bool">
+            <label>Show seconds (enables 1s timer; off uses 1-minute aligned ticks).</label>
+            <default>false</default>
+        </entry>
+        <entry name="showWeekday" type="Bool">
+            <label>Show current day of the week.</label>
+            <default>true</default>
+        </entry>
+        <entry name="showDate" type="Bool">
+            <label>Show formatted date.</label>
+            <default>true</default>
+        </entry>
+        <entry name="dateFormat" type="String">
+            <label>Date format pattern (Qt.formatDate).</label>
+            <default>d 'de' MMMM</default>
+        </entry>
+        <entry name="clockAlignment" type="String">
+            <label>Horizontal alignment of clock typography: left, center, or right.</label>
+            <default>center</default>
+        </entry>
+        <entry name="clockFontFamily" type="String">
+            <label>Custom font family for clock digits (empty uses KDE system font).</label>
+            <default></default>
+        </entry>
+        <entry name="clockFontSize" type="Int">
+            <label>Clock time font size in points.</label>
+            <default>54</default>
+        </entry>
+        <entry name="dateFontSize" type="Int">
+            <label>Weekday and date font size in points.</label>
+            <default>14</default>
+        </entry>
+        <entry name="fontWeight" type="String">
+            <label>Time font weight: light, normal, demibold, or bold.</label>
+            <default>light</default>
+        </entry>
+        <entry name="greetingText" type="String">
+            <label>Optional short subtitle or greeting displayed subtly below the date.</label>
+            <default></default>
+        </entry>
+    </group>
+
+    <group name="Health">
+        <entry name="healthDisplayMode" type="String">
+            <label>Visibility mode for laptop health telemetry: smart, hover, subtle, or off.</label>
+            <default>smart</default>
+        </entry>
+        <entry name="healthPollSeconds" type="Int">
+            <label>KSysGuard sensor update interval in seconds.</label>
+            <default>6</default>
+        </entry>
+        <entry name="healthPeekMinutes" type="Int">
+            <label>Minutes between subtle periodic health peeks in smart mode.</label>
+            <default>10</default>
+        </entry>
+        <entry name="healthPeekSeconds" type="Int">
+            <label>Seconds each periodic health peek stays visible.</label>
+            <default>8</default>
+        </entry>
+        <entry name="showCpu" type="Bool">
+            <label>Show CPU usage percentage.</label>
+            <default>true</default>
+        </entry>
+        <entry name="showRam" type="Bool">
+            <label>Show RAM usage percentage.</label>
+            <default>true</default>
+        </entry>
+        <entry name="showTemp" type="Bool">
+            <label>Show CPU average temperature in Celsius.</label>
+            <default>true</default>
+        </entry>
+        <entry name="showBattery" type="Bool">
+            <label>Show laptop battery percentage and charging indicator.</label>
+            <default>true</default>
+        </entry>
+        <entry name="tempAlertThreshold" type="Int">
+            <label>CPU temperature warning threshold in Celsius.</label>
+            <default>78</default>
+        </entry>
+        <entry name="cpuAlertThreshold" type="Int">
+            <label>CPU load warning threshold in percent.</label>
+            <default>85</default>
+        </entry>
+        <entry name="ramAlertThreshold" type="Int">
+            <label>RAM usage warning threshold in percent.</label>
+            <default>85</default>
+        </entry>
+        <entry name="batteryAlertThreshold" type="Int">
+            <label>Low battery warning threshold in percent when unplugged.</label>
+            <default>20</default>
+        </entry>
+    </group>
+
+    <group name="Music">
+        <entry name="musicPlayerMode" type="String">
+            <label>MPRIS2 source mode: any, custom_priority, custom_only, or off.</label>
+            <default>any</default>
+        </entry>
+        <entry name="musicPreferredPlayer" type="String">
+            <label>Optional preferred MPRIS2 player name or desktop entry (e.g., spotify, elisa, vlc, custom-music-player).</label>
+            <default></default>
+        </entry>
+        <entry name="musicVisibility" type="String">
+            <label>Mini music bar visibility: playing, active, or always.</label>
+            <default>active</default>
+        </entry>
+        <entry name="musicShowAlbumArt" type="Bool">
+            <label>Show album cover art thumbnail in mini music bar.</label>
+            <default>true</default>
+        </entry>
+    </group>
+
+    <group name="Stage">
+        <entry name="stageMode" type="String">
+            <label>Active lazy-loaded visual stage mode: none, media, or pet.</label>
+            <default>none</default>
+        </entry>
+        <entry name="mediaSourceType" type="String">
+            <label>Media source type: file or folder.</label>
+            <default>file</default>
+        </entry>
+        <entry name="mediaFilePath" type="String">
+            <label>Local path or URL to an image, GIF, WebP, or video file.</label>
+            <default></default>
+        </entry>
+        <entry name="mediaFolderPath" type="String">
+            <label>Local directory path containing images, GIFs, or videos to cycle through.</label>
+            <default></default>
+        </entry>
+        <entry name="mediaFitMode" type="String">
+            <label>Media scaling mode: contain or cover.</label>
+            <default>contain</default>
+        </entry>
+        <entry name="mediaCornerRadius" type="Int">
+            <label>Media frame corner radius in pixels.</label>
+            <default>16</default>
+        </entry>
+        <entry name="mediaOpacity" type="Double">
+            <label>Media visual opacity (0.2 to 1.0).</label>
+            <default>1.0</default>
+        </entry>
+        <entry name="mediaMuted" type="Bool">
+            <label>Mute video playback audio by default.</label>
+            <default>true</default>
+        </entry>
+        <entry name="mediaVolume" type="Double">
+            <label>Video audio volume when unmuted (0.0 to 1.0).</label>
+            <default>0.5</default>
+        </entry>
+        <entry name="mediaPauseOnBattery" type="Bool">
+            <label>Automatically pause animated GIF/WebP and video playback when running on battery.</label>
+            <default>true</default>
+        </entry>
+        <entry name="petName" type="String">
+            <label>Display name of the interactive desktop pet.</label>
+            <default>Kumo</default>
+        </entry>
+        <entry name="petAvatarMode" type="String">
+            <label>Pet avatar renderer: kumo (built-in lightweight vector spirit) or custom (user PNG/WebP/GIF).</label>
+            <default>kumo</default>
+        </entry>
+        <entry name="petCustomImage" type="String">
+            <label>Optional path to a custom PNG, WebP, or GIF sprite for the pet.</label>
+            <default></default>
+        </entry>
+        <entry name="petSize" type="Int">
+            <label>Pet visual size in pixels (52 to 180).</label>
+            <default>88</default>
+        </entry>
+        <entry name="petAutoWander" type="Bool">
+            <label>Allow Kumo to occasionally stroll or hop gently inside the stage when idle.</label>
+            <default>true</default>
+        </entry>
+        <entry name="petReactToHealth" type="Bool">
+            <label>Show subtle pet mood reactions to laptop temperature, battery, and load.</label>
+            <default>true</default>
+        </entry>
+        <entry name="petReactToMusic" type="Bool">
+            <label>Make Kumo groove with subtle music notes when music is playing.</label>
+            <default>true</default>
+        </entry>
+        <entry name="petShowBubbles" type="Bool">
+            <label>Display discreet floating reaction and status bubbles above Kumo.</label>
+            <default>true</default>
+        </entry>
+    </group>
+</kcfg>
