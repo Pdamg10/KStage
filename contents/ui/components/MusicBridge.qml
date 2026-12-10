@@ -8,6 +8,8 @@ Item {
     property string playerMode: "any"
     // Optional preferred player filter (empty keeps backward compatibility with custom-music-player)
     property string preferredPlayer: ""
+    // Only poll/advance track progress when the progress bar is actually enabled & visible (Idle = 0 CPU)
+    property bool trackProgressEnabled: false
 
     property int customRowIndex: -1
     property var customContainer: null
@@ -118,6 +120,56 @@ Item {
     readonly property bool canGoNext: hasPlayer ? Boolean(activePlayer.canGoNext) : false
     readonly property bool canGoPrevious: hasPlayer ? Boolean(activePlayer.canGoPrevious) : false
     readonly property bool canRaise: hasPlayer ? Boolean(activePlayer.canRaise) : false
+    readonly property bool canSeek: hasPlayer ? Boolean(activePlayer.canSeek) : false
+
+    readonly property double length: hasPlayer && activePlayer.length > 0 ? Number(activePlayer.length) : 0
+    readonly property double rawPosition: hasPlayer && activePlayer.position >= 0 ? Number(activePlayer.position) : 0
+    readonly property double playbackRate: hasPlayer && activePlayer.rate > 0 ? Number(activePlayer.rate) : 1.0
+
+    property double livePosition: 0
+    property int syncTickCount: 0
+    readonly property real progressRatio: length > 0 ? Math.max(0.0, Math.min(1.0, livePosition / length)) : 0.0
+
+    function syncPositionFromPlayer() {
+        if (hasPlayer && activePlayer.updatePosition) {
+            activePlayer.updatePosition()
+        }
+        livePosition = rawPosition
+    }
+
+    onRawPositionChanged: livePosition = rawPosition
+    onTrackChanged: {
+        syncTickCount = 0
+        syncPositionFromPlayer()
+    }
+    onPlaybackStatusChanged: syncPositionFromPlayer()
+    onActivePlayerChanged: {
+        syncTickCount = 0
+        syncPositionFromPlayer()
+    }
+    onTrackProgressEnabledChanged: {
+        if (trackProgressEnabled) {
+            syncPositionFromPlayer()
+        }
+    }
+
+    // Gentle 1s tick ONLY while progress bar is enabled AND track is actively playing (0% CPU at rest)
+    Timer {
+        id: progressTimer
+        interval: 1000
+        repeat: true
+        running: bridge.trackProgressEnabled && bridge.hasPlayer && bridge.isPlaying && bridge.length > 0
+        onTriggered: {
+            bridge.livePosition = Math.min(bridge.length, bridge.livePosition + 1000000.0 * bridge.playbackRate)
+            bridge.syncTickCount += 1
+            if (bridge.syncTickCount >= 5) {
+                bridge.syncTickCount = 0
+                if (bridge.activePlayer && bridge.activePlayer.updatePosition) {
+                    bridge.activePlayer.updatePosition()
+                }
+            }
+        }
+    }
 
     function togglePlayPause() {
         if (!hasPlayer) return
@@ -144,5 +196,18 @@ Item {
         if (hasPlayer && canRaise) {
             activePlayer.Raise()
         }
+    }
+
+    function seekToRatio(ratio) {
+        if (!hasPlayer || !canSeek || length <= 0) return
+        const clamped = Math.max(0.0, Math.min(1.0, ratio))
+        const targetUs = Math.round(clamped * length)
+        activePlayer.position = targetUs
+        livePosition = targetUs
+    }
+
+    function adjustVolume(delta) {
+        if (!hasPlayer || !activePlayer.changeVolume) return
+        activePlayer.changeVolume(delta, true)
     }
 }

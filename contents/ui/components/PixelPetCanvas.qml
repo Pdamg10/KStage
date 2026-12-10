@@ -9,16 +9,25 @@ Canvas {
     // | "surprised" | "shy" | "grumpy" | "proud" | "curious" | "spin" | "excited"
     // | "sleepy" | "landed" | "dizzy" | "tickled" | "hot" | "low_battery" | "heavy" | "music"
     property string expression: "idle"
+    property bool wearingHeadphones: false
     property bool isBlinking: false
     property bool facingRight: true
     property int walkStep: 0 // 0 or 1 subtle pixel paw toggle
     property color accentColor: "#c4b5fd"
 
-    // Strict Idle = 0 FPS: repaint ONLY when visual state actually changes
+    // GPU-accelerated horizontal mirror: flipping direction needs 0 CPU repaints and never flickers!
+    transform: Scale {
+        origin.x: canvas.width / 2
+        origin.y: canvas.height / 2
+        xScale: canvas.facingRight ? 1 : -1
+        yScale: 1
+    }
+
+    // Strict Idle = 0 FPS: repaint ONLY when actual pixel data changes
     onSpeciesIdChanged: requestPaint()
     onExpressionChanged: requestPaint()
+    onWearingHeadphonesChanged: requestPaint()
     onIsBlinkingChanged: requestPaint()
-    onFacingRightChanged: requestPaint()
     onWalkStepChanged: requestPaint()
     onAccentColorChanged: requestPaint()
     onWidthChanged: requestPaint()
@@ -54,12 +63,12 @@ Canvas {
             return col
         }
 
-        // Draw ONE uniform pixel in 18x18 canvas coordinates (auto-mirrored when facing left)
+        // Draw ONE uniform pixel in canonical right-facing 18x18 canvas coordinates
+        // (horizontal flipping is handled via zero-cost GPU Scale transform)
         function drawCanvasPx(cx, cy, color) {
             if (!color || cx < 0 || cx >= gridW || cy < 0 || cy >= gridH) return
-            const rx = facingRight ? cx : (gridW - 1 - cx)
             ctx.fillStyle = color
-            ctx.fillRect(originX + rx * cell, originY + cy * cell, cell, cell)
+            ctx.fillRect(originX + cx * cell, originY + cy * cell, cell, cell)
         }
 
         // Draw ONE uniform pixel in 16x16 sprite coordinates (maps directly to 1:1 canvas pixel!)
@@ -67,9 +76,38 @@ Canvas {
             drawCanvasPx(sx + padX, sy + padY, color)
         }
 
-        function isDarkHex(hexCol) {
+        function hexLuminance(hexCol) {
             const c = Qt.color(hexCol || "#1e1b2e")
-            return (0.299 * c.r + 0.587 * c.g + 0.114 * c.b) < 0.42
+            return 0.299 * c.r + 0.587 * c.g + 0.114 * c.b
+        }
+
+        function isDarkHex(hexCol) {
+            return hexLuminance(hexCol) < 0.42
+        }
+
+        function hasContrast(hexA, hexB) {
+            return Math.abs(hexLuminance(hexA) - hexLuminance(hexB)) >= 0.22
+        }
+
+        function cellCharAt(sx, sy) {
+            if (sy < 0 || sy >= 16 || sx < 0 || sx >= 16) return "."
+            return (pet.grid[sy] || "").charAt(sx) || "."
+        }
+
+        function cellColorAt(sx, sy) {
+            const ch = cellCharAt(sx, sy)
+            return ch === "." ? "" : resolvePaletteColor(ch)
+        }
+
+        // Only replace 'e' pixels that belong to the eye sockets (preserves e.g. Creeper's 'e' mouth!)
+        const eyes = pet.eyes || []
+        function isEyeSocketPixel(sx, sy) {
+            for (let i = 0; i < eyes.length; i++) {
+                if (Math.abs(sx - eyes[i][0]) <= 1 && Math.abs(sy - eyes[i][1]) <= 1) {
+                    return true
+                }
+            }
+            return false
         }
 
         // Detect true surrounding face color behind any eye pixel (preserves Panda patches, Soot white eyes, etc.)
@@ -78,12 +116,10 @@ Canvas {
             for (let k = 0; k < offsets.length; k++) {
                 const nx = sx + offsets[k][0]
                 const ny = sy + offsets[k][1]
-                if (ny >= 0 && ny < 16 && nx >= 0 && nx < 16) {
-                    const ch = (pet.grid[ny] || "").charAt(nx)
-                    if (ch && ch !== "." && ch !== "e" && ch !== "o") {
-                        const c = resolvePaletteColor(ch)
-                        if (c) return c
-                    }
+                const ch = cellCharAt(nx, ny)
+                if (ch && ch !== "." && ch !== "e" && ch !== "o") {
+                    const c = resolvePaletteColor(ch)
+                    if (c) return c
                 }
             }
             return resolvePaletteColor("1") || "#f8fafc"
@@ -97,7 +133,7 @@ Canvas {
         // Expressions that replace the sprite's original eye pixels completely (zero ghost eyes!)
         const replaceEyes = (expr !== "idle") || isBlinking
 
-        // 1. Render base 16x16 body sprite (replacing ALL 'e' cells with face bg when expressing -> zero ghost eyes)
+        // 1. Render base 16x16 body sprite (replacing eye-socket 'e' cells with face bg when expressing)
         for (let y = 0; y < 16; y++) {
             const rowStr = pet.grid[y] || ""
             for (let x = 0; x < 16; x++) {
@@ -106,7 +142,7 @@ Canvas {
                 let col = resolvePaletteColor(ch)
                 if (!col) continue
 
-                if (ch === "e" && replaceEyes) {
+                if (ch === "e" && replaceEyes && isEyeSocketPixel(x, y)) {
                     col = eyeBgAt(x, y)
                 }
 
@@ -117,8 +153,6 @@ Canvas {
                 drawSpritePx(x, drawY, col)
             }
         }
-
-        const eyes = pet.eyes || []
 
         function strokeForBg(bgHex) {
             if (isDarkHex(bgHex)) {
@@ -132,8 +166,8 @@ Canvas {
             drawSpritePx(ex, ey, sc)
             const outerX = isLeft ? (ex - 1) : (ex + 1)
             const innerX = isLeft ? (ex + 1) : (ex - 1)
-            const outerCh = (outerX >= 0 && outerX < 16) ? (pet.grid[ey] || "").charAt(outerX) : "."
-            const innerCh = (innerX >= 0 && innerX < 16) ? (pet.grid[ey] || "").charAt(innerX) : "."
+            const outerCh = cellCharAt(outerX, ey)
+            const innerCh = cellCharAt(innerX, ey)
             if (outerCh !== "." && outerCh !== "o" && outerCh !== "e") {
                 drawSpritePx(outerX, ey, sc)
             } else if (innerCh !== "." && innerCh !== "o" && innerCh !== "e") {
@@ -141,12 +175,23 @@ Canvas {
             }
         }
 
-        // 2. Pure 1:1 Pixel-Art Facial Eyes (EXACT same cell*cell pixel size as body!)
+        // Check whether (sx, sy) is a safe contrasting face pixel to draw an eye pixel on
+        function canDrawAccentPx(sx, sy, drawCol) {
+            const ch = cellCharAt(sx, sy)
+            if (ch === "." || ch === "o") return false
+            if (ch === "e") return true
+            const existing = resolvePaletteColor(ch)
+            return existing ? hasContrast(drawCol, existing) : false
+        }
+
+        // 2. Pure 1:1 Pixel-Art Facial Eyes (EXACT same cell*cell pixel size as body, high-contrast on ALL 44 pets!)
         for (let i = 0; i < eyes.length; i++) {
             const ex = eyes[i][0]
             const ey = eyes[i][1]
             const isLeft = (i === 0)
+            const outerX = isLeft ? (ex - 1) : (ex + 1)
             const bg = eyeBgAt(ex, ey)
+            const darkBg = isDarkHex(bg)
             const sc = strokeForBg(bg)
 
             if (isBlinking && (expr === "idle" || expr === "curious")) {
@@ -158,16 +203,23 @@ Canvas {
                 // Drowsy closed horizontal eyelids
                 drawClosedEyelid(ex, ey, isLeft, sc)
             } else if (expr === "happy" || expr === "music") {
-                // Happy upturned 8-bit eye (shifted 1 px up in classic retro style)
-                drawSpritePx(ex, Math.max(0, ey - 1), sc)
+                // Crisp upturned 8-bit happy arch (^ ^); always visible even when ey-1 touches bangs/outline
+                if (ey > 0 && canDrawAccentPx(ex, ey - 1, sc) && canDrawAccentPx(outerX, ey, sc)) {
+                    drawSpritePx(ex, ey - 1, sc)
+                    drawSpritePx(outerX, ey, sc)
+                } else {
+                    drawClosedEyelid(ex, ey, isLeft, sc)
+                }
             } else if (expr === "love") {
-                // Bright heart-pink pixel eyes
-                drawSpritePx(ex, ey, "#fb7185")
-                drawSpritePx(ex, Math.max(0, ey - 1), "#f43f5e")
+                // High-contrast rose-crimson pixel eyes (pops even on pink Kirby / Axolotl!)
+                drawSpritePx(ex, ey, darkBg ? "#fb7185" : "#e11d48")
+                if (ey > 0 && canDrawAccentPx(ex, ey - 1, "#fb7185")) {
+                    drawSpritePx(ex, ey - 1, "#fb7185")
+                }
             } else if (expr === "wink") {
                 // Left eye open, right eye closed wink line!
                 if (isLeft) {
-                    drawSpritePx(ex, ey, baseEyeCol)
+                    drawSpritePx(ex, ey, hasContrast(baseEyeCol, bg) ? baseEyeCol : sc)
                 } else {
                     drawClosedEyelid(ex, ey, isLeft, sc)
                 }
@@ -176,46 +228,63 @@ Canvas {
                 if (isLeft) {
                     drawClosedEyelid(ex, ey, isLeft, sc)
                 } else {
-                    drawSpritePx(ex, ey, baseEyeCol)
+                    drawSpritePx(ex, ey, hasContrast(baseEyeCol, bg) ? baseEyeCol : sc)
                 }
             } else if (expr === "shy" || expr === "tickled") {
-                // Classic shy/laughing squinted eyes shifted inward
-                drawSpritePx(isLeft ? (ex + 1) : (ex - 1), ey, sc)
+                // Anchored squinted laughing/shy eyes (never disappears on Baymax bridge or collides on Kirby!)
+                drawClosedEyelid(ex, ey, isLeft, sc)
             } else if (expr === "spin" || expr === "excited") {
-                // Bright golden star pixel eyes
-                drawSpritePx(ex, ey, "#fde047")
-            } else if (expr === "surprised" || expr === "lifted" || expr === "falling") {
-                // Big shocked white eyes with dark pupil
-                drawSpritePx(ex, Math.max(0, ey - 1), "#ffffff")
-                drawSpritePx(ex, ey, outlineCol)
-            } else if (expr === "grumpy") {
-                // Angry slanted pixel brow + sharp eye
-                drawSpritePx(ex, ey, sc)
-                drawSpritePx(isLeft ? (ex + 1) : (ex - 1), Math.max(0, ey - 1), sc)
-            } else if (expr === "proud") {
-                // Smug side-glance eye (never overwrite outer outline pixels on narrow faces)
-                drawSpritePx(ex, ey, sc)
-                const sideX = isLeft ? (ex - 1) : (ex + 1)
-                const sideCh = (sideX >= 0 && sideX < 16) ? (pet.grid[ey] || "").charAt(sideX) : "."
-                if (sideCh !== "." && sideCh !== "o") {
-                    drawSpritePx(sideX, ey, bg)
+                // High-contrast golden star eyes (rich amber on white/yellow faces, bright gold on dark faces!)
+                const starCol = darkBg ? "#fde047" : (hasContrast("#d97706", bg) ? "#d97706" : sc)
+                drawSpritePx(ex, ey, starCol)
+                if (ey > 0 && canDrawAccentPx(ex, ey - 1, darkBg ? "#fef08a" : "#f59e0b")) {
+                    drawSpritePx(ex, ey - 1, darkBg ? "#fef08a" : "#f59e0b")
                 }
+            } else if (expr === "surprised" || expr === "lifted" || expr === "falling") {
+                // High-contrast wide shocked eyes on BOTH light and dark faces
+                if (darkBg) {
+                    drawSpritePx(ex, ey, "#ffffff")
+                    if (ey > 0 && canDrawAccentPx(ex, ey - 1, "#e2e8f0")) {
+                        drawSpritePx(ex, ey - 1, "#e2e8f0")
+                    }
+                } else {
+                    drawSpritePx(ex, ey, sc)
+                    if (ey > 0 && canDrawAccentPx(ex, ey - 1, sc)) {
+                        drawSpritePx(ex, ey - 1, sc)
+                    }
+                }
+            } else if (expr === "grumpy") {
+                // Proper inward-slanted angry brows (\ /) + sharp eyes
+                drawSpritePx(ex, ey, sc)
+                if (ey > 0 && canDrawAccentPx(outerX, ey - 1, sc)) {
+                    drawSpritePx(outerX, ey - 1, sc)
+                }
+            } else if (expr === "proud") {
+                // Smug half-lidded cool eyes (clearly visible on every pet)
+                drawClosedEyelid(ex, ey, isLeft, sc)
             } else if (expr === "curious") {
-                // Curious look: one eye open + single raised brow pixel
-                drawSpritePx(ex, ey, baseEyeCol)
-                if (isLeft) {
-                    drawSpritePx(ex, Math.max(0, ey - 2), sc)
+                // Curious look: open eyes + raised left brow pixel
+                drawSpritePx(ex, ey, hasContrast(baseEyeCol, bg) ? baseEyeCol : sc)
+                if (isLeft && ey >= 2 && canDrawAccentPx(ex, ey - 2, sc)) {
+                    drawSpritePx(ex, ey - 2, sc)
                 }
             } else if (expr === "dizzy" || expr === "landed") {
-                // Classic 8-bit dizzy mismatched eyes (one up, one down)
-                drawSpritePx(ex, isLeft ? Math.max(0, ey - 1) : ey, sc)
+                // Classic 8-bit dizzy mismatched eyes (guarded so left eye never vanishes into dark bangs!)
+                const leftY = (isLeft && ey > 0 && canDrawAccentPx(ex, ey - 1, sc)) ? (ey - 1) : ey
+                drawSpritePx(ex, leftY, sc)
+                if (!isLeft && canDrawAccentPx(outerX, ey, sc)) {
+                    drawSpritePx(outerX, ey, sc)
+                }
             } else if (expr === "hot") {
                 // Tired squinted eyes
-                drawSpritePx(ex, ey, sc)
+                drawClosedEyelid(ex, ey, isLeft, sc)
             } else if (expr === "heavy") {
-                // Determined glowing golden eyes
-                drawSpritePx(ex, ey, "#fde047")
-                drawSpritePx(ex, Math.max(0, ey - 1), sc)
+                // Determined glowing eyes (high contrast on both light and dark faces)
+                const glowCol = darkBg ? "#fde047" : (hasContrast("#d97706", bg) ? "#d97706" : sc)
+                drawSpritePx(ex, ey, glowCol)
+                if (ey > 0 && canDrawAccentPx(ex, ey - 1, sc)) {
+                    drawSpritePx(ex, ey - 1, sc)
+                }
             }
         }
 
@@ -228,9 +297,10 @@ Canvas {
             const mouthY = Math.min(14, eyeY + 1)
 
             if (expr === "cool") {
-                // Iconic 1:1 pixel-art black sunglasses across both eyes with 1-px white lens glints
+                // Iconic 1:1 pixel-art sunglasses across both eyes with 1-px white lens glints (visible on dark faces too!)
+                const frameCol = isDarkHex(eyeBgAt(leftX, eyeY)) ? "#334155" : "#0f172a"
                 for (let x = Math.max(1, leftX - 1); x <= Math.min(14, rightX + 1); x++) {
-                    drawSpritePx(x, eyeY, "#0f172a")
+                    drawSpritePx(x, eyeY, frameCol)
                 }
                 drawSpritePx(leftX, eyeY, "#e2e8f0")
                 drawSpritePx(rightX, eyeY, "#e2e8f0")
@@ -332,8 +402,8 @@ Canvas {
             drawCanvasPx(16, 3, accentHex)
         }
 
-        // 6. Pure 1:1 Pixel-Art Headphones when grooving to music (same cell*cell grid!)
-        if (expr === "music") {
+        // 6. Pure 1:1 Pixel-Art Headphones whenever music is playing (persists across ALL expressions!)
+        if (wearingHeadphones || expr === "music") {
             for (let hx = 5; hx <= 12; hx++) {
                 drawCanvasPx(hx, 3, accentHex)
             }

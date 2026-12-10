@@ -30,8 +30,9 @@ Diseñado bajo el principio **`Idle = 0 FPS`**: solo el módulo activo vive en m
 - Sensores nativos de KDE (`org.kde.ksysguard.sensors` + `org.kde.plasma.private.battery`): **CPU**, **RAM**, **Temperatura CPU** y **Batería** (compatible con laptops y PCs de escritorio).
 - **Cero ruido visual:** oculta en reposo por defecto (`smart`); asoma brevemente al pasar el cursor, de forma periódica o si se cruza un umbral de alerta (y hace reaccionar a tu mascota si lo activas).
 
-### Barra de Música MPRIS2 + Escenario Multimedia
-- **MPRIS2 por eventos (cero polling):** funciona automáticamente con Spotify, YouTube/navegador, Elisa, VLC, Rhythmbox o cualquier reproductor favorito configurable, con carátula, controles `⏮ ⏯ ⏭` y clic para traer la ventana al frente.
+### Barra de Música MPRIS2 / SMTC + Escenario Multimedia
+- **MPRIS2 por eventos (Linux) / SMTC (Windows):** compatible con Spotify, YouTube/navegador, Elisa, VLC, Rhythmbox o cualquier reproductor favorito configurable.
+- **Personalización completa del reproductor:** 4 estilos visuales (**Tarjeta clásica**, **Píldora compacta**, **Flotante transparente** y **Vinilo giratorio**), 3 tamaños (`compact` / `normal` / `large`), 3 ubicaciones (`above_clock` / `below_clock` / `bottom`), 3 formas de carátula (`rounded` / `circle` / `square`), ancho máximo, opacidad, redondeo, colores propios de tarjeta y acento, barra de progreso interactiva (clic para adelantar en Linux), rueda de volumen y toggles granulares (carátula, artista, álbum, etiqueta del reproductor y controles).
 - **Modo Media (`Image`, `AnimatedImage`, `QtMultimedia`):** archivo único o carpeta completa con botones `⏮ ⏯ 🔇 ⏭` al pasar el cursor y **pausa automática al usar batería**.
 - **Barra flotante de cambio rápido:** pasa el cursor por el widget para alternar en 1 clic entre `🕒 Reloj · 🐾 Mascota · 🎬 Media` descargando instantáneamente los módulos inactivos.
 
@@ -56,7 +57,7 @@ Diseñado bajo el principio **`Idle = 0 FPS`**: solo el módulo activo vive en m
 
 ### Opción 2 — Desde un archivo `.plasmoid` descargado
 ```bash
-kpackagetool6 -t Plasma/Applet -i org.pham.widget-v0.9.1.plasmoid
+kpackagetool6 -t Plasma/Applet -i org.pham.widget-v0.9.2.plasmoid
 ```
 *(Si ya tenías una versión anterior, usa `-u` en lugar de `-i`.)*
 

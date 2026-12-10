@@ -7,7 +7,7 @@ import org.kde.kcmutils as KCM
 KCM.SimpleKCM {
     id: healthPage
 
-    property string cfg_healthDisplayMode
+    property string cfg_healthDisplayMode: "smart"
     property alias cfg_healthPollSeconds: pollSpin.value
     property alias cfg_healthPeekMinutes: peekIntervalSpin.value
     property alias cfg_healthPeekSeconds: peekDurationSpin.value
@@ -21,36 +21,38 @@ KCM.SimpleKCM {
     property alias cfg_batteryAlertThreshold: batteryAlertSpin.value
 
     readonly property var displayModeOptions: [
-        { label: "Inteligente (oculto; asoma cada cierto tiempo, al pasar el mouse o en alerta)", value: "smart" },
-        { label: "Solo al pasar el mouse y alertas", value: "hover" },
+        { label: "Inteligente (asomo periódico, hover y alertas)", value: "smart" },
+        { label: "Solo al pasar el cursor y alertas", value: "hover" },
         { label: "Siempre visible (píldora sutil)", value: "subtle" },
         { label: "Desactivado (0% sensores)", value: "off" }
     ]
 
-    function indexOfOption(options, value, fallbackIndex) {
+    readonly property bool isActive: cfg_healthDisplayMode !== "off"
+
+    function indexOfOption(options, val, fallbackIndex) {
         for (let i = 0; i < options.length; i++) {
-            if (options[i].value === value) {
-                return i
-            }
+            if (options[i].value === val) return i
         }
         return fallbackIndex
     }
 
-    readonly property bool isActive: cfg_healthDisplayMode !== "off"
-
-    onCfg_healthDisplayModeChanged: modeCombo.currentIndex = indexOfOption(displayModeOptions, cfg_healthDisplayMode, 0)
-    Component.onCompleted: modeCombo.currentIndex = indexOfOption(displayModeOptions, cfg_healthDisplayMode, 0)
-
     Kirigami.FormLayout {
+        wideMode: healthPage.width >= Kirigami.Units.gridUnit * 24
+
         ComboBox {
             id: modeCombo
             Kirigami.FormData.label: "Comportamiento:"
             Layout.fillWidth: true
+            Layout.maximumWidth: Kirigami.Units.gridUnit * 22
             textRole: "label"
+            valueRole: "value"
             model: healthPage.displayModeOptions
-            currentIndex: healthPage.indexOfOption(healthPage.displayModeOptions, healthPage.cfg_healthDisplayMode, 0)
             onActivated: function(index) {
-                healthPage.cfg_healthDisplayMode = healthPage.displayModeOptions[index].value
+                const v = valueAt(index)
+                if (v !== undefined) healthPage.cfg_healthDisplayMode = v
+            }
+            Binding on currentIndex {
+                value: healthPage.indexOfOption(healthPage.displayModeOptions, healthPage.cfg_healthDisplayMode, 0)
             }
         }
 

@@ -16,6 +16,7 @@ Item {
 
     // Free-roam screen mode: petX/petY live in full-screen coordinates while visualX/visualY position inside the floating window
     property bool freeMode: false
+    property bool renderFloatingEffects: !freeMode
     property bool surfaceIsFullScreen: false
     property real floorMargin: 6
     property real worldWidth: width
@@ -45,9 +46,16 @@ Item {
     property bool facingRight: true
     property bool isBlinking: false
     property real liftTilt: 0
+    Behavior on liftTilt {
+        NumberAnimation {
+            duration: 85
+            easing.type: Easing.OutQuad
+        }
+    }
     property real squashX: 1.0
     property real squashY: 1.0
     property real spinAngle: 0
+    property real spinScale: 1.0
     property real grooveOffsetY: 0
     property real walkBobY: 0
     property real dropPeakY: 0
@@ -78,6 +86,7 @@ Item {
     readonly property real visualPetX: freeMode ? (Math.round(petX) - windowOriginX) : petX
     readonly property real visualPetY: freeMode ? (Math.round(petY) - windowOriginY) : petY
 
+    readonly property bool wearingHeadphones: reactToMusic && musicPlaying
     readonly property bool showMusicNotes: reactToMusic && musicPlaying && !isLifted
     readonly property bool isGrooving: showMusicNotes && !isGrabbed && !isAirborne && !wanderMoveAnim.running && reactionState === "none"
 
@@ -122,15 +131,23 @@ Item {
 
     function showBubble(msg, durationMs) {
         if (!showBubbles || !msg) return
-        bubbleText = msg
+        const clean = String(msg).trim()
+        // Only show speech bubbles for real words/onomatopoeias (e.g. "hmph", "¡plop!", "¡ey!"), never bare symbols/kaomojis
+        if (!/[A-Za-zÁÉÍÓÚÜÑáéíóúüñ]{2,}/.test(clean)) return
+        bubbleText = clean
         bubbleHideTimer.interval = durationMs || 2200
         bubbleHideTimer.restart()
     }
 
     function triggerSquash(sx, sy) {
         squashAnim.stop()
-        squashX = sx
-        squashY = sy
+        if (freeMode && !surfaceIsFullScreen) {
+            squashX = Math.max(0.94, Math.min(1.06, sx))
+            squashY = Math.max(0.94, Math.min(1.04, sy))
+        } else {
+            squashX = sx
+            squashY = sy
+        }
         squashAnim.restart()
     }
 
@@ -147,7 +164,7 @@ Item {
         if (rapidPokeCount >= 4) {
             rapidPokeCount = 0
             reactionState = "tickled"
-            showBubble("¡jajaja! ✦", 2300)
+            showBubble("¡jajaja!", 2300)
             triggerSquash(1.18, 0.84)
             vy = -265
             vx = freeMode ? 0 : (Math.random() - 0.5) * 140
@@ -159,18 +176,18 @@ Item {
         }
 
         const reactions = [
-            { id: "happy", bubble: "♥", hopVy: -240, spin: false },
-            { id: "love", bubble: "♥♥", hopVy: -250, spin: false },
-            { id: "wink", bubble: ";)", hopVy: -180, spin: false },
-            { id: "cheeky", bubble: ":P", hopVy: -210, spin: false },
-            { id: "cool", bubble: "B)", hopVy: -150, spin: false },
-            { id: "surprised", bubble: "!?", hopVy: -310, spin: false },
-            { id: "shy", bubble: "///", hopVy: -150, spin: false },
+            { id: "happy", bubble: "", hopVy: -240, spin: false },
+            { id: "love", bubble: "", hopVy: -250, spin: false },
+            { id: "wink", bubble: "", hopVy: -180, spin: false },
+            { id: "cheeky", bubble: "", hopVy: -210, spin: false },
+            { id: "cool", bubble: "", hopVy: -150, spin: false },
+            { id: "surprised", bubble: "", hopVy: -310, spin: false },
+            { id: "shy", bubble: "", hopVy: -150, spin: false },
             { id: "grumpy", bubble: "¡ey!", hopVy: -170, spin: false },
-            { id: "proud", bubble: "✦", hopVy: -140, spin: false },
-            { id: "spin", bubble: "★", hopVy: -320, spin: true },
-            { id: "dizzy", bubble: "@_@", hopVy: -190, spin: true },
-            { id: "sleepy", bubble: "zZz", hopVy: 0, spin: false }
+            { id: "proud", bubble: "", hopVy: -140, spin: false },
+            { id: "spin", bubble: "", hopVy: -320, spin: true },
+            { id: "dizzy", bubble: "", hopVy: -190, spin: true },
+            { id: "sleepy", bubble: "", hopVy: 0, spin: false }
         ]
 
         let idx = Math.floor(Math.random() * reactions.length)
@@ -181,15 +198,19 @@ Item {
         const chosen = reactions[idx]
 
         reactionState = chosen.id
-        showBubble(chosen.bubble, 2000)
+        if (chosen.bubble) {
+            showBubble(chosen.bubble, 2000)
+        }
 
         if (chosen.hopVy < 0 && !isAirborne) {
-            triggerSquash(0.86, 1.16)
+            if (!chosen.spin) {
+                triggerSquash(0.86, 1.16)
+            }
             vy = freeMode ? Math.max(-275, chosen.hopVy) : chosen.hopVy
             vx = freeMode ? 0 : (Math.random() - 0.5) * 90
             dropPeakY = petY
             isAirborne = true
-        } else {
+        } else if (!chosen.spin) {
             triggerSquash(1.14, 0.88)
         }
 
@@ -207,19 +228,19 @@ Item {
         if (reactToHealth && (healthMood === "hot" || healthMood === "low_battery")) return
 
         const actions = [
-            { id: "curious", bubble: "?", duration: 2400, type: "look" },
-            { id: "happy", bubble: "♥", duration: 2200, type: "bounce" },
-            { id: "wink", bubble: ";)", duration: 2300, type: "wiggle" },
-            { id: "love", bubble: "♥♥", duration: 2400, type: "bounce" },
-            { id: "proud", bubble: "✦", duration: 2500, type: "stretch" },
-            { id: "sleepy", bubble: "zZz", duration: 3000, type: "cozy" },
-            { id: "cheeky", bubble: ":P", duration: 2300, type: "wiggle" },
-            { id: "cool", bubble: "B)", duration: 2800, type: "stretch" },
-            { id: "shy", bubble: "///", duration: 2100, type: "cozy" },
-            { id: "excited", bubble: "★", duration: 2100, type: "minihop" },
-            { id: "spin", bubble: "✦", duration: 2000, type: "spin" },
+            { id: "curious", bubble: "", duration: 2400, type: "look" },
+            { id: "happy", bubble: "", duration: 2200, type: "bounce" },
+            { id: "wink", bubble: "", duration: 2300, type: "wiggle" },
+            { id: "love", bubble: "", duration: 2400, type: "bounce" },
+            { id: "proud", bubble: "", duration: 2500, type: "stretch" },
+            { id: "sleepy", bubble: "", duration: 3000, type: "cozy" },
+            { id: "cheeky", bubble: "", duration: 2300, type: "wiggle" },
+            { id: "cool", bubble: "", duration: 2800, type: "stretch" },
+            { id: "shy", bubble: "", duration: 2100, type: "cozy" },
+            { id: "excited", bubble: "", duration: 2100, type: "minihop" },
+            { id: "spin", bubble: "", duration: 2000, type: "spin" },
             { id: "grumpy", bubble: "hmph", duration: 2100, type: "wiggle" },
-            { id: "surprised", bubble: "!", duration: 1800, type: "minihop" }
+            { id: "surprised", bubble: "", duration: 1800, type: "minihop" }
         ]
 
         // On stroll arrival, cycle through the richer calm/expressive poses (first 8)
@@ -250,7 +271,6 @@ Item {
         } else if (act.type === "stretch") {
             triggerSquash(0.86, 1.17)
         } else if (act.type === "spin") {
-            triggerSquash(0.88, 1.14)
             spinAnim.restart()
             if (!isAirborne) {
                 vy = -245
@@ -321,9 +341,6 @@ Item {
         dropPeakY = petY
         triggerSquash(0.86, 1.16)
         isAirborne = true
-        if (Math.random() < 0.45) {
-            showBubble("♪", 1300)
-        }
     }
 
     onWidthChanged: if (!freeMode) ensureBounds()
@@ -338,7 +355,7 @@ Item {
         if (!reactToHealth || isLifted || isAirborne) return
         if (healthMood === "hot") {
             const t = healthTempC > 0 ? (" " + healthTempC + "°C") : ""
-            showBubble("~calor~" + t, 3600)
+            showBubble("¡calor!" + t, 3600)
         } else if (healthMood === "low_battery") {
             showBubble("batería baja...", 3600)
         } else if (healthMood === "heavy") {
@@ -430,21 +447,47 @@ Item {
         }
     }
 
-    // Playful 360° spin reaction
+    // Playful centered 360° somersault with gentle mid-flip tuck so full body never clips inside compact window
     SequentialAnimation {
         id: spinAnim
-        NumberAnimation {
-            target: root
-            property: "spinAngle"
-            from: 0
-            to: 360
-            duration: 460
-            easing.type: Easing.OutCubic
+        ParallelAnimation {
+            NumberAnimation {
+                target: root
+                property: "spinAngle"
+                from: 0
+                to: 360
+                duration: 460
+                easing.type: Easing.OutCubic
+            }
+            SequentialAnimation {
+                NumberAnimation {
+                    target: root
+                    property: "spinScale"
+                    to: 0.72
+                    duration: 150
+                    easing.type: Easing.OutQuad
+                }
+                PauseAnimation {
+                    duration: 140
+                }
+                NumberAnimation {
+                    target: root
+                    property: "spinScale"
+                    to: 1.0
+                    duration: 170
+                    easing.type: Easing.OutCubic
+                }
+            }
         }
         PropertyAction {
             target: root
             property: "spinAngle"
             value: 0
+        }
+        PropertyAction {
+            target: root
+            property: "spinScale"
+            value: 1.0
         }
     }
 
@@ -457,7 +500,7 @@ Item {
         NumberAnimation {
             target: root
             property: "grooveOffsetY"
-            to: -7
+            to: root.freeMode ? -3 : -7
             duration: 280
             easing.type: Easing.OutQuad
         }
@@ -505,7 +548,7 @@ Item {
         NumberAnimation {
             target: root
             property: "walkBobY"
-            to: -3.5
+            to: root.freeMode ? -2.0 : -3.5
             duration: 150
             easing.type: Easing.OutQuad
         }
@@ -581,7 +624,7 @@ Item {
         id: blinkScheduler
         interval: 4600
         repeat: true
-        running: (root.avatarMode === "kumo" || root.isPixelAvatar) && !root.isLifted
+        running: (root.avatarMode === "kumo" || root.isPixelAvatar) && !root.isGrabbed && !root.isLifted
         onTriggered: {
             interval = 3800 + Math.floor(Math.random() * 3400)
             if (root.effectiveExpression === "idle" || root.effectiveExpression === "curious") {
@@ -612,24 +655,36 @@ Item {
         onTriggered: root.bubbleText = ""
     }
 
-    // Soft elliptical floor shadow beneath pet (hidden when far above the floor in free-roam mode)
+    // Smoothly relax dangling tilt back to vertical when user holds the pet still in mid-air
+    Timer {
+        id: liftTiltDecayTimer
+        interval: 110
+        repeat: false
+        onTriggered: {
+            if (root.isLifted) {
+                root.liftTilt = 0
+            }
+        }
+    }
+
+    // Soft elliptical floor shadow beneath pet (hidden when lifted or far above the floor in free-roam mode)
     Rectangle {
         id: floorShadow
         readonly property real heightFactor: Math.max(0.35, 1.0 - (root.altitude / Math.max(120, root.stageHeight * 0.35)))
-        visible: !root.freeMode || root.altitude < 48
+        visible: !root.freeMode || (root.altitude < 12 && !root.isLifted)
         width: root.effectivePetSize * 0.68 * heightFactor
-        height: Math.max(5, root.effectivePetSize * 0.13 * heightFactor)
+        height: Math.max(4, root.effectivePetSize * 0.11 * heightFactor)
         radius: height / 2
         x: root.visualPetX + (root.effectivePetSize - width) / 2
-        y: (root.freeMode ? (root.floorY - root.windowOriginY) : root.floorY) + root.effectivePetSize - height * 0.45
+        y: Math.min(root.height - height, (root.freeMode ? (root.floorY - root.windowOriginY) : root.floorY) + root.effectivePetSize - height * 0.6)
         color: Qt.rgba(0, 0, 0, 0.34 * heightFactor)
     }
 
-    // Discreet floating emotion / status bubble above pet (adapts style to pixel-art vs vector)
+    // Discreet floating emotion / status bubble above pet (embedded mode; in freeMode rendered by click-through effectsWin)
     Rectangle {
         id: speechBubble
-        visible: opacity > 0.01
-        opacity: (root.showBubbles && root.bubbleText.length > 0) ? 1.0 : 0.0
+        visible: root.renderFloatingEffects && opacity > 0.01
+        opacity: (root.renderFloatingEffects && root.showBubbles && root.bubbleText.length > 0) ? 1.0 : 0.0
         implicitWidth: bubbleLabel.implicitWidth + 16
         implicitHeight: bubbleLabel.implicitHeight + 8
         radius: root.isPixelAvatar ? 3 : Math.round(implicitHeight / 2)
@@ -692,7 +747,7 @@ Item {
                 return 1.08 - ((progress - 0.26) / 0.74) * 0.26
             }
 
-            visible: noteOpacity > 0.01
+            visible: root.renderFloatingEffects && noteOpacity > 0.01
             text: noteGlyph
             color: (index % 2 === 0) ? root.accentColor : Qt.tint(root.textColor, Qt.rgba(root.accentColor.r, root.accentColor.g, root.accentColor.b, 0.45))
             font.pointSize: (index % 2 === 0) ? 12 : 10.5
@@ -710,7 +765,7 @@ Item {
 
             SequentialAnimation {
                 id: noteCycleAnim
-                running: root.showMusicNotes
+                running: root.renderFloatingEffects && root.showMusicNotes
                 loops: Animation.Infinite
 
                 PauseAnimation {
@@ -774,10 +829,21 @@ Item {
                 xScale: root.squashX
                 yScale: root.squashY
             },
+            Scale {
+                origin.x: petActor.width / 2
+                origin.y: petActor.height / 2
+                xScale: root.spinScale
+                yScale: root.spinScale
+            },
             Rotation {
                 origin.x: petActor.width / 2
                 origin.y: petActor.height * 0.25
-                angle: root.isLifted ? root.liftTilt : root.spinAngle
+                angle: root.isLifted ? root.liftTilt : 0
+            },
+            Rotation {
+                origin.x: petActor.width / 2
+                origin.y: petActor.height / 2
+                angle: root.spinAngle
             }
         ]
 
@@ -794,9 +860,9 @@ Item {
             readonly property color outlineColor: Qt.rgba(root.accentColor.r, root.accentColor.g, root.accentColor.b, 0.55)
             readonly property color eyeColor: "#1e1b2e"
 
-            // Cute headphones band when grooving to music!
+            // Cute headphones band whenever music is playing (persists across ALL expressions!)
             Rectangle {
-                visible: root.effectiveExpression === "music"
+                visible: root.wearingHeadphones
                 x: 16 * builtInKumo.u
                 y: 12 * builtInKumo.u
                 width: 68 * builtInKumo.u
@@ -874,9 +940,9 @@ Item {
                 color: builtInKumo.cloudTint
             }
 
-            // Headphone ear-cups when grooving
+            // Headphone ear-cups whenever music is playing (persists across ALL expressions!)
             Rectangle {
-                visible: root.effectiveExpression === "music"
+                visible: root.wearingHeadphones
                 x: 9 * builtInKumo.u
                 y: 41 * builtInKumo.u
                 width: 11 * builtInKumo.u
@@ -885,7 +951,7 @@ Item {
                 color: root.accentColor
             }
             Rectangle {
-                visible: root.effectiveExpression === "music"
+                visible: root.wearingHeadphones
                 x: 80 * builtInKumo.u
                 y: 41 * builtInKumo.u
                 width: 11 * builtInKumo.u
@@ -1066,12 +1132,14 @@ Item {
                     }
 
                     Text {
+                        anchors.verticalCenter: parent.verticalCenter
                         text: parent.leftEye
                         color: parent.glyphColor
                         font.pixelSize: Math.max(10, Math.round(15 * builtInKumo.u))
                         font.weight: Font.Bold
                     }
                     Text {
+                        anchors.verticalCenter: parent.verticalCenter
                         text: parent.rightEye
                         color: parent.glyphColor
                         font.pixelSize: Math.max(10, Math.round(15 * builtInKumo.u))
@@ -1210,6 +1278,7 @@ Item {
             sourceComponent: PixelPetCanvas {
                 speciesId: root.avatarMode
                 expression: root.effectiveExpression
+                wearingHeadphones: root.wearingHeadphones
                 isBlinking: root.isBlinking
                 facingRight: root.facingRight
                 walkStep: root.walkStep
@@ -1251,6 +1320,12 @@ Item {
         property real grabOffsetY: 0
         property real pressRootX: 0
         property real pressRootY: 0
+        property real liftTriggerRootX: 0
+        property real liftTriggerRootY: 0
+        property real liftTriggerScreenX: 0
+        property real liftTriggerScreenY: 0
+        property real liftOriginShift: 0
+        property double liftStartedMs: 0
         property real lastRootX: 0
         property real lastRootY: 0
         property bool fullDragSynced: false
@@ -1268,10 +1343,12 @@ Item {
             squashAnim.stop()
             lookAroundTimer.stop()
             reactionResetTimer.stop()
+            liftTiltDecayTimer.stop()
             physicsLoop.stop()
 
             root.reactionState = "none"
             root.spinAngle = 0
+            root.spinScale = 1.0
             root.squashX = 1.0
             root.squashY = 1.0
             root.walkBobY = 0
@@ -1280,6 +1357,7 @@ Item {
             root.vx = 0
             root.vy = 0
             fullDragSynced = false
+            liftOriginShift = 0
 
             const pt = mapToItem(root, mouse.x, mouse.y)
             pressRootX = pt.x
@@ -1300,13 +1378,20 @@ Item {
                 // Measure drag distance in stationary root coordinates -> ZERO false drags from squash/bob!
                 const distFromPress = Math.hypot(pt.x - pressRootX, pt.y - pressRootY)
                 if (distFromPress < 10) return
+                liftTriggerRootX = pt.x
+                liftTriggerRootY = pt.y
+                liftTriggerScreenX = root.windowOriginX + pt.x
+                liftTriggerScreenY = root.windowOriginY + pt.y
+                liftOriginShift = Math.hypot(root.windowOriginX, root.windowOriginY)
+                liftStartedMs = Date.now()
                 root.isLifted = true
                 root.reactionState = "none"
                 root.showBubble("¡eh!", 900)
-                fullDragSynced = false
+                // If already on the stationary full-screen surface (e.g. rapid consecutive throws), sync immediately!
+                fullDragSynced = root.freeMode && root.surfaceIsFullScreen
                 lastRootX = pt.x
                 lastRootY = pt.y
-                lastMoveMs = Date.now()
+                lastMoveMs = liftStartedMs
                 return
             }
 
@@ -1314,8 +1399,16 @@ Item {
                 // Wait until Wayland/X11 has actually committed the stationary full-screen drag surface
                 if (!root.surfaceIsFullScreen) return
 
-                // First sample on expanded stationary canvas: anchor pet under cursor cleanly with ZERO velocity spike
+                // First sample on expanded stationary canvas: reject stale pre-configure compact-local pointer
+                // coordinates on Wayland so the pet NEVER flashes/teleports to top-left on grab!
                 if (!fullDragSynced) {
+                    if (liftOriginShift > 100) {
+                        const distToOldLocal = Math.hypot(pt.x - liftTriggerRootX, pt.y - liftTriggerRootY)
+                        const distToExpectedScreen = Math.hypot(pt.x - liftTriggerScreenX, pt.y - liftTriggerScreenY)
+                        if (distToOldLocal < distToExpectedScreen && distToOldLocal < 140 && (Date.now() - liftStartedMs) < 180) {
+                            return
+                        }
+                    }
                     fullDragSynced = true
                     root.petX = Math.max(0, Math.min(root.maxX, pt.x - grabOffsetX))
                     root.petY = Math.max(0, Math.min(root.floorY, pt.y - grabOffsetY))
@@ -1343,10 +1436,12 @@ Item {
                     root.vy = Math.max(-750, Math.min(680, root.vy * 0.6 + instVy * 0.4))
                 }
 
-                if (Math.abs(dx) > 1.2) {
-                    root.facingRight = dx > 0
+                // Require deliberate horizontal motion before flipping facingRight (eliminates hand-jitter flip flicker!)
+                if (Math.abs(root.vx) > 95) {
+                    root.facingRight = root.vx > 0
                 }
                 root.liftTilt = Math.max(-20, Math.min(20, -root.vx * 0.022))
+                liftTiltDecayTimer.restart()
                 lastRootX = pt.x
                 lastRootY = pt.y
                 lastMoveMs = now
@@ -1367,10 +1462,11 @@ Item {
                 root.vy = Math.max(-750, Math.min(680, root.vy * 0.6 + (dy / dt) * 0.4))
             }
 
-            if (Math.abs(dx) > 1.2) {
-                root.facingRight = dx > 0
+            if (Math.abs(root.vx) > 95) {
+                root.facingRight = root.vx > 0
             }
             root.liftTilt = Math.max(-20, Math.min(20, -root.vx * 0.022))
+            liftTiltDecayTimer.restart()
             lastRootX = pt.x
             lastRootY = pt.y
             lastMoveMs = now
@@ -1380,6 +1476,7 @@ Item {
             if (!root.isGrabbed) return
             root.isGrabbed = false
             fullDragSynced = false
+            liftTiltDecayTimer.stop()
 
             if (!root.isLifted) {
                 // Clean click / poke
@@ -1410,6 +1507,7 @@ Item {
             root.isThrown = false
             root.reactionState = "none"
             fullDragSynced = false
+            liftTiltDecayTimer.stop()
             if (root.petY < root.floorY - 1) {
                 root.dropPeakY = root.petY
                 root.isAirborne = true

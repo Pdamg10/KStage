@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import QtQuick.Dialogs
 import org.kde.kirigami as Kirigami
 import org.kde.kcmutils as KCM
 
@@ -12,12 +13,12 @@ KCM.SimpleKCM {
     property alias cfg_showSeconds: showSecondsCheck.checked
     property alias cfg_showWeekday: showWeekdayCheck.checked
     property alias cfg_showDate: showDateCheck.checked
-    property string cfg_dateFormat
-    property string cfg_clockAlignment
-    property string cfg_clockFontFamily
+    property string cfg_dateFormat: "d 'de' MMMM"
+    property string cfg_clockAlignment: "center"
+    property string cfg_clockFontFamily: ""
     property alias cfg_clockFontSize: clockSizeSpin.value
     property alias cfg_dateFontSize: dateSizeSpin.value
-    property string cfg_fontWeight
+    property string cfg_fontWeight: "light"
     property alias cfg_greetingText: greetingField.text
 
     readonly property var datePresets: [
@@ -42,77 +43,90 @@ KCM.SimpleKCM {
     ]
 
     readonly property var curatedClockFonts: [
-        { family: "Outfit", tag: "Minimalista moderna" },
-        { family: "Space Grotesk", tag: "Tech geométrica" },
-        { family: "Syne", tag: "Editorial / artística" },
-        { family: "Plus Jakarta Sans", tag: "UI ultra limpia" },
-        { family: "Cinzel", tag: "Elegante / fantasía" },
+        { family: "Outfit", tag: "Minimalista" },
+        { family: "Space Grotesk", tag: "Geométrica" },
+        { family: "Syne", tag: "Editorial" },
+        { family: "Plus Jakarta Sans", tag: "UI limpia" },
+        { family: "Cinzel", tag: "Fantasía" },
         { family: "Cormorant Garamond", tag: "Serif fina" },
         { family: "Playfair Display", tag: "Serif clásica" },
-        { family: "Quicksand", tag: "Suave redondeada" },
-        { family: "Comfortaa", tag: "Geométrica suave" },
+        { family: "Quicksand", tag: "Redondeada" },
+        { family: "Comfortaa", tag: "Suave" },
         { family: "UnifrakturMaguntia", tag: "Gótica" },
-        { family: "Orbitron", tag: "Futurista / sci-fi" },
-        { family: "JetBrainsMono Nerd Font", tag: "Monoespaciada" },
+        { family: "Orbitron", tag: "Futurista" },
+        { family: "JetBrainsMono Nerd Font", tag: "Mono" },
         { family: "Fira Sans", tag: "Limpia" },
         { family: "Noto Serif Display", tag: "Display serif" },
         { family: "Pixelon", tag: "Pixel / retro" },
         { family: "Electroharmonix", tag: "Cyberpunk" }
     ]
 
-    property var fontOptions: []
-
-    function buildFontOptions() {
+    readonly property var installedFontsSet: {
         const installed = Qt.fontFamilies()
-        const installedSet = {}
+        const map = {}
         for (let i = 0; i < installed.length; i++) {
-            installedSet[installed[i]] = true
+            map[installed[i]] = true
         }
+        return map
+    }
 
-        const list = [{ label: "Fuente del sistema (predeterminada)", value: "" }]
+    property string customFontEntry: ""
+
+    // Keep ComboBox lightweight (~18 curated fonts + optional custom font) so KDE's Menu popup NEVER lags on 800+ fonts!
+    // Never depend directly on cfg_clockFontFamily here so picking a curated font never rebuilds the ComboBox model!
+    readonly property var fontOptions: {
+        const list = [{ label: "Fuente del sistema", value: "" }]
         const added = { "": true }
 
         for (let i = 0; i < curatedClockFonts.length; i++) {
             const item = curatedClockFonts[i]
-            if (installedSet[item.family] && !added[item.family]) {
+            if (installedFontsSet[item.family] && !added[item.family]) {
                 list.push({ label: "★ " + item.family + " — " + item.tag, value: item.family })
                 added[item.family] = true
             }
         }
 
-        for (let i = 0; i < installed.length; i++) {
-            const fam = installed[i]
-            if (!added[fam] && !fam.endsWith(".pcf")) {
-                list.push({ label: fam, value: fam })
-                added[fam] = true
-            }
+        const extra = (customFontEntry || "").trim()
+        if (extra.length > 0 && !added[extra]) {
+            list.push({ label: extra + " (personalizada)", value: extra })
         }
-        fontOptions = list
+        return list
     }
 
-    function indexOfOption(options, value, fallbackIndex) {
+    function syncCustomFontEntry(fam) {
+        const clean = (fam || "").trim()
+        if (!clean) return
+        for (let i = 0; i < curatedClockFonts.length; i++) {
+            if (curatedClockFonts[i].family === clean && installedFontsSet[clean]) return
+        }
+        if (customFontEntry !== clean) {
+            customFontEntry = clean
+        }
+    }
+
+    function indexOfOption(options, val, fallbackIndex) {
         for (let i = 0; i < options.length; i++) {
-            if (options[i].value === value) {
-                return i
-            }
+            if (options[i].value === val) return i
         }
         return fallbackIndex
     }
 
-    onCfg_dateFormatChanged: dateFormatCombo.currentIndex = indexOfOption(datePresets, cfg_dateFormat, 0)
-    onCfg_clockAlignmentChanged: alignmentCombo.currentIndex = indexOfOption(alignmentOptions, cfg_clockAlignment, 1)
-    onCfg_clockFontFamilyChanged: clockFontCombo.currentIndex = indexOfOption(fontOptions, cfg_clockFontFamily, 0)
-    onCfg_fontWeightChanged: weightCombo.currentIndex = indexOfOption(weightOptions, cfg_fontWeight, 0)
+    Component.onCompleted: syncCustomFontEntry(cfg_clockFontFamily)
 
-    Component.onCompleted: {
-        buildFontOptions()
-        dateFormatCombo.currentIndex = indexOfOption(datePresets, cfg_dateFormat, 0)
-        alignmentCombo.currentIndex = indexOfOption(alignmentOptions, cfg_clockAlignment, 1)
-        clockFontCombo.currentIndex = indexOfOption(fontOptions, cfg_clockFontFamily, 0)
-        weightCombo.currentIndex = indexOfOption(weightOptions, cfg_fontWeight, 0)
+    FontDialog {
+        id: clockFontDialog
+        title: "Elegir fuente para el reloj"
+        onAccepted: {
+            if (selectedFont && selectedFont.family) {
+                clockPage.syncCustomFontEntry(selectedFont.family)
+                clockPage.cfg_clockFontFamily = selectedFont.family
+            }
+        }
     }
 
     Kirigami.FormLayout {
+        wideMode: clockPage.width >= Kirigami.Units.gridUnit * 24
+
         CheckBox {
             id: showClockCheck
             Kirigami.FormData.label: "Visibilidad:"
@@ -146,24 +160,36 @@ KCM.SimpleKCM {
         ComboBox {
             id: dateFormatCombo
             Kirigami.FormData.label: "Formato de fecha:"
+            Layout.fillWidth: true
+            Layout.maximumWidth: Kirigami.Units.gridUnit * 18
             enabled: showClockCheck.checked && showDateCheck.checked
             textRole: "label"
+            valueRole: "value"
             model: clockPage.datePresets
-            currentIndex: clockPage.indexOfOption(clockPage.datePresets, clockPage.cfg_dateFormat, 0)
             onActivated: function(index) {
-                clockPage.cfg_dateFormat = clockPage.datePresets[index].value
+                const v = valueAt(index)
+                if (v !== undefined) clockPage.cfg_dateFormat = v
+            }
+            Binding on currentIndex {
+                value: clockPage.indexOfOption(clockPage.datePresets, clockPage.cfg_dateFormat, 0)
             }
         }
 
         ComboBox {
             id: alignmentCombo
             Kirigami.FormData.label: "Alineación:"
+            Layout.fillWidth: true
+            Layout.maximumWidth: Kirigami.Units.gridUnit * 18
             enabled: showClockCheck.checked
             textRole: "label"
+            valueRole: "value"
             model: clockPage.alignmentOptions
-            currentIndex: clockPage.indexOfOption(clockPage.alignmentOptions, clockPage.cfg_clockAlignment, 1)
             onActivated: function(index) {
-                clockPage.cfg_clockAlignment = clockPage.alignmentOptions[index].value
+                const v = valueAt(index)
+                if (v !== undefined) clockPage.cfg_clockAlignment = v
+            }
+            Binding on currentIndex {
+                value: clockPage.indexOfOption(clockPage.alignmentOptions, clockPage.cfg_clockAlignment, 1)
             }
         }
 
@@ -172,16 +198,37 @@ KCM.SimpleKCM {
             Kirigami.FormData.label: "Tipografía del Reloj"
         }
 
-        ComboBox {
-            id: clockFontCombo
+        RowLayout {
             Kirigami.FormData.label: "Fuente de la hora:"
-            enabled: showClockCheck.checked
             Layout.fillWidth: true
-            textRole: "label"
-            model: clockPage.fontOptions
-            currentIndex: clockPage.indexOfOption(clockPage.fontOptions, clockPage.cfg_clockFontFamily, 0)
-            onActivated: function(index) {
-                clockPage.cfg_clockFontFamily = clockPage.fontOptions[index].value
+            Layout.maximumWidth: Kirigami.Units.gridUnit * 22
+            enabled: showClockCheck.checked
+            spacing: 6
+
+            ComboBox {
+                id: clockFontCombo
+                Layout.fillWidth: true
+                textRole: "label"
+                valueRole: "value"
+                model: clockPage.fontOptions
+                onActivated: function(index) {
+                    const v = valueAt(index)
+                    if (v !== undefined) clockPage.cfg_clockFontFamily = v
+                }
+                Binding on currentIndex {
+                    value: clockPage.indexOfOption(clockPage.fontOptions, clockPage.cfg_clockFontFamily, 0)
+                }
+            }
+
+            Button {
+                text: "Todas..."
+                icon.name: "preferences-desktop-font"
+                onClicked: {
+                    if (clockPage.cfg_clockFontFamily) {
+                        clockFontDialog.selectedFont = Qt.font({ family: clockPage.cfg_clockFontFamily, pointSize: 20 })
+                    }
+                    clockFontDialog.open()
+                }
             }
         }
 
@@ -231,18 +278,26 @@ KCM.SimpleKCM {
         ComboBox {
             id: weightCombo
             Kirigami.FormData.label: "Grosor de hora:"
+            Layout.fillWidth: true
+            Layout.maximumWidth: Kirigami.Units.gridUnit * 18
             enabled: showClockCheck.checked
             textRole: "label"
+            valueRole: "value"
             model: clockPage.weightOptions
-            currentIndex: clockPage.indexOfOption(clockPage.weightOptions, clockPage.cfg_fontWeight, 0)
             onActivated: function(index) {
-                clockPage.cfg_fontWeight = clockPage.weightOptions[index].value
+                const v = valueAt(index)
+                if (v !== undefined) clockPage.cfg_fontWeight = v
+            }
+            Binding on currentIndex {
+                value: clockPage.indexOfOption(clockPage.weightOptions, clockPage.cfg_fontWeight, 0)
             }
         }
 
         TextField {
             id: greetingField
             Kirigami.FormData.label: "Subtítulo opcional:"
+            Layout.fillWidth: true
+            Layout.maximumWidth: Kirigami.Units.gridUnit * 20
             placeholderText: "Ej. En foco · KDE Plasma"
             enabled: showClockCheck.checked
         }

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 import random
+import re
 import time
 from pathlib import Path
 
@@ -59,6 +60,7 @@ class PetStageWidget(QWidget):
         self.squash_x: float = 1.0
         self.squash_y: float = 1.0
         self.spin_angle: float = 0.0
+        self.spin_scale: float = 1.0
         self.groove_offset_y: float = 0.0
         self.walk_bob_y: float = 0.0
         self.walk_step: int = 0
@@ -191,6 +193,10 @@ class PetStageWidget(QWidget):
     def _notify_world_pos(self) -> None:
         if self.free_mode:
             self.world_pos_changed.emit(self.pet_x, self.pet_y)
+
+    @property
+    def wearing_headphones(self) -> bool:
+        return self.react_to_music and self.music_playing
 
     @property
     def show_music_notes(self) -> bool:
@@ -327,7 +333,10 @@ class PetStageWidget(QWidget):
     def show_bubble(self, msg: str, duration_ms: int = 2200) -> None:
         if not self.show_bubbles or not msg:
             return
-        self.bubble_text = msg
+        clean = str(msg).strip()
+        if not re.search(r"[A-Za-zÁÉÍÓÚÜÑáéíóúüñ]{2,}", clean):
+            return
+        self.bubble_text = clean
         self._bubble_hide_timer.start(duration_ms)
         self.update()
 
@@ -386,12 +395,13 @@ class PetStageWidget(QWidget):
         self.show_bubble(bubble, 2000)
 
         if hop_vy < 0 and not self.is_airborne:
-            self.trigger_squash(0.86, 1.16)
+            if not do_spin:
+                self.trigger_squash(0.86, 1.16)
             self.vy = hop_vy
             self.vx = (random.random() - 0.5) * 90.0
             self.drop_peak_y = self.pet_y
             self.is_airborne = True
-        else:
+        elif not do_spin:
             self.trigger_squash(1.14, 0.88)
 
         if do_spin:
@@ -445,7 +455,6 @@ class PetStageWidget(QWidget):
         elif kind == "stretch":
             self.trigger_squash(0.86, 1.17)
         elif kind == "spin":
-            self.trigger_squash(0.88, 1.14)
             self._spinning = True
             self._spin_start_t = time.monotonic()
             self.vy = -245.0
@@ -629,15 +638,17 @@ class PetStageWidget(QWidget):
                 self.squash_x = 1.0 + (self._squash_from_x - 1.0) * decay
                 self.squash_y = 1.0 + (self._squash_from_y - 1.0) * decay
 
-        # 4. 360° playful spin
+        # 4. Centered 360° playful spin with gentle mid-flip aerial tuck (zero clipping!)
         if self._spinning:
             sp = (now - self._spin_start_t) / 0.46
             if sp >= 1.0:
                 self.spin_angle = 0.0
+                self.spin_scale = 1.0
                 self._spinning = False
             else:
                 eased = 1.0 - (1.0 - sp) ** 3
                 self.spin_angle = 360.0 * eased
+                self.spin_scale = 1.0 - 0.28 * math.sin(sp * math.pi)
 
         # 5. Music groove bounce
         if self.is_grooving:
@@ -666,6 +677,7 @@ class PetStageWidget(QWidget):
             self._reaction_reset_timer.stop()
             self.reaction_state = "none"
             self.spin_angle = 0.0
+            self.spin_scale = 1.0
             self.squash_x = 1.0
             self.squash_y = 1.0
             self.walk_bob_y = 0.0
@@ -767,16 +779,22 @@ class PetStageWidget(QWidget):
             painter.setBrush(QColor(0, 0, 0, int(88 * height_factor)))
             painter.drawEllipse(QRectF(sx, sy, sw, sh))
 
-        # 2. Pet actor with squash-and-stretch + spin/lift tilt
+        # 2. Pet actor with squash-and-stretch + centered 360° spin + scruff lift tilt
         pet_rect = self._pet_rect()
         painter.save()
         cx = pet_rect.x() + sz / 2.0
         cy_bottom = pet_rect.y() + sz
         painter.translate(cx, cy_bottom)
         painter.scale(self.squash_x, self.squash_y)
-        painter.translate(0.0, -sz * 0.75)
-        painter.rotate(self.lift_tilt if self.is_lifted else self.spin_angle)
-        painter.translate(-sz / 2.0, -sz * 0.25)
+        if self.is_lifted:
+            painter.translate(0.0, -sz * 0.75)
+            painter.rotate(self.lift_tilt)
+            painter.translate(-sz / 2.0, -sz * 0.25)
+        else:
+            painter.translate(0.0, -sz * 0.5)
+            painter.scale(self.spin_scale, self.spin_scale)
+            painter.rotate(self.spin_angle)
+            painter.translate(-sz / 2.0, -sz * 0.5)
 
         local_rect = QRectF(0, 0, sz, sz)
         expr = self.effective_expression
@@ -790,9 +808,15 @@ class PetStageWidget(QWidget):
                 scaled = pm.scaled(int(sz), int(sz), Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
                 painter.drawPixmap(int((sz - scaled.width()) / 2), int((sz - scaled.height()) / 2), scaled)
         elif self.avatar_mode == "kumo" or self.avatar_mode == "custom":
-            draw_vector_kumo(painter, local_rect, expr, self.is_blinking, self.is_lifted, self.facing_right, self.accent_color.name())
+            draw_vector_kumo(
+                painter, local_rect, expr, self.is_blinking, self.is_lifted,
+                self.facing_right, self.accent_color.name(), self.wearing_headphones
+            )
         else:
-            draw_pixel_pet(painter, local_rect, self.avatar_mode, expr, self.is_blinking, self.facing_right, self.walk_step, self.accent_color.name())
+            draw_pixel_pet(
+                painter, local_rect, self.avatar_mode, expr, self.is_blinking,
+                self.facing_right, self.walk_step, self.accent_color.name(), self.wearing_headphones
+            )
         painter.restore()
 
         # 3. 4 Staggered floating musical notes while music is playing (never cut off by autonomous expressions)

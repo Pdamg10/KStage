@@ -174,9 +174,69 @@
             <label>Mini music bar visibility: playing, active, or always.</label>
             <default>active</default>
         </entry>
+        <entry name="musicLayoutStyle" type="String">
+            <label>Visual style of the music bar: card, pill, transparent, or vinyl.</label>
+            <default>card</default>
+        </entry>
+        <entry name="musicSizePreset" type="String">
+            <label>Compactness scale of the music bar: compact, normal, or large.</label>
+            <default>normal</default>
+        </entry>
+        <entry name="musicPosition" type="String">
+            <label>Position of the music bar inside the widget: below_clock, above_clock, or bottom.</label>
+            <default>below_clock</default>
+        </entry>
         <entry name="musicShowAlbumArt" type="Bool">
             <label>Show album cover art thumbnail in mini music bar.</label>
             <default>true</default>
+        </entry>
+        <entry name="musicArtShape" type="String">
+            <label>Album cover art shape: rounded, circle, or square.</label>
+            <default>rounded</default>
+        </entry>
+        <entry name="musicShowArtist" type="Bool">
+            <label>Show artist name or playback state below track title.</label>
+            <default>true</default>
+        </entry>
+        <entry name="musicShowAlbum" type="Bool">
+            <label>Append album name after artist when available.</label>
+            <default>false</default>
+        </entry>
+        <entry name="musicShowControls" type="Bool">
+            <label>Show previous, play/pause, and next playback buttons.</label>
+            <default>true</default>
+        </entry>
+        <entry name="musicShowProgressBar" type="Bool">
+            <label>Show interactive subtle progress bar along the bottom of the music card.</label>
+            <default>true</default>
+        </entry>
+        <entry name="musicShowPlayerBadge" type="Bool">
+            <label>Show discreet active player name badge in the subtitle.</label>
+            <default>false</default>
+        </entry>
+        <entry name="musicWheelVolume" type="Bool">
+            <label>Allow adjusting active player volume by scrolling the mouse wheel over the music bar.</label>
+            <default>true</default>
+        </entry>
+        <entry name="musicMaxWidth" type="Int">
+            <label>Maximum width of the music bar in pixels (220 to 520).</label>
+            <default>340</default>
+        </entry>
+        <entry name="musicBgOpacity" type="Double">
+            <label>Background opacity of the music card (0.0 to 0.90).</label>
+            <default>0.56</default>
+        </entry>
+        <entry name="musicCornerRadius" type="Int">
+            <label>Corner radius of the music card in pixels (0 to 28).</label>
+            <default>14</default>
+        </entry>
+        <entry name="musicCardColor" type="String">
+            <label>Optional custom hex background color for the music card (empty uses dark glass default).</label>
+            <default></default>
+        </entry>
+        <entry name="musicAccentColor" type="String">
+            <label>Optional custom hex accent color for the music player controls and progress bar (empty inherits widget accent).</label>
+            <default></default>
         </entry>
     </group>
 

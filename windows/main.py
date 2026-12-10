@@ -12,13 +12,14 @@ import sys
 from typing import Any
 
 from PyQt6.QtCore import QPoint, QRectF, Qt, QTimer
-from PyQt6.QtGui import QAction, QColor, QFont, QIcon, QPainter, QPen, QPixmap
+from PyQt6.QtGui import QAction, QColor, QFont, QIcon, QPainter, QPainterPath, QPen, QPixmap
 from PyQt6.QtWidgets import (
     QApplication,
     QGraphicsDropShadowEffect,
     QHBoxLayout,
     QLabel,
     QMenu,
+    QProgressBar,
     QPushButton,
     QSizeGrip,
     QSystemTrayIcon,
@@ -55,6 +56,35 @@ def _format_es_date(dt: datetime.datetime, fmt: str) -> str:
     if fmt == "yyyy-MM-dd":
         return dt.strftime("%Y-%m-%d")
     return f"{dt.day} de {MONTHS_ES[dt.month - 1]}"
+
+
+def _round_pixmap(src: QPixmap, size: int, radius: float, vinyl: bool = False, accent_hex: str = "#c4b5fd") -> QPixmap:
+    scaled = src.scaled(
+        size, size,
+        Qt.AspectRatioMode.KeepAspectRatioByExpanding,
+        Qt.TransformationMode.SmoothTransformation,
+    )
+    x0 = max(0, (scaled.width() - size) // 2)
+    y0 = max(0, (scaled.height() - size) // 2)
+    cropped = scaled.copy(x0, y0, size, size)
+
+    out = QPixmap(size, size)
+    out.fill(Qt.GlobalColor.transparent)
+    p = QPainter(out)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+    path = QPainterPath()
+    path.addRoundedRect(QRectF(0, 0, size, size), radius, radius)
+    p.setClipPath(path)
+    p.drawPixmap(0, 0, cropped)
+    p.setClipping(False)
+    if vinyl:
+        sp = max(7, int(round(size * 0.24)))
+        cx = (size - sp) / 2.0
+        p.setPen(QPen(QColor(accent_hex), 1.5))
+        p.setBrush(QColor(15, 18, 31, 235))
+        p.drawEllipse(QRectF(cx, cx, sp, sp))
+    p.end()
+    return out
 
 
 def _build_tray_icon(accent_hex: str = "#c4b5fd") -> QIcon:
@@ -124,6 +154,11 @@ class KStageWindow(QWidget):
         self._top_slot.setContentsMargins(0, 0, 0, 0)
         self._root_layout.addLayout(self._top_slot)
 
+        # Music bar slot: above clock
+        self._music_slot_above = QVBoxLayout()
+        self._music_slot_above.setContentsMargins(0, 0, 0, 0)
+        self._root_layout.addLayout(self._music_slot_above)
+
         # Clock block
         self._clock_box = QWidget(self)
         clk_col = QVBoxLayout(self._clock_box)
@@ -151,15 +186,28 @@ class KStageWindow(QWidget):
         self._health_pill.setVisible(False)
         self._root_layout.addWidget(self._health_pill, 0, Qt.AlignmentFlag.AlignHCenter)
 
-        # Mini Music Bar
+        # Music bar slot: below clock (default)
+        self._music_slot_below = QVBoxLayout()
+        self._music_slot_below.setContentsMargins(0, 0, 0, 0)
+        self._root_layout.addLayout(self._music_slot_below)
+
+        # Mini Music Bar (customizable: card / pill / transparent / vinyl, 3 sizes, 3 positions, progress bar)
         self._music_bar = QWidget(self)
+        self._music_bar.setObjectName("musicCard")
         self._music_bar.setVisible(False)
-        mb_row = QHBoxLayout(self._music_bar)
+        mb_outer = QVBoxLayout(self._music_bar)
+        mb_outer.setContentsMargins(0, 0, 0, 0)
+        mb_outer.setSpacing(0)
+
+        mb_row = QHBoxLayout()
         mb_row.setContentsMargins(10, 6, 10, 6)
         mb_row.setSpacing(8)
+        self._music_row = mb_row
+
         self._cover_label = QLabel("♪", self._music_bar)
         self._cover_label.setFixedSize(36, 36)
         self._cover_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+
         mb_text_col = QVBoxLayout()
         mb_text_col.setContentsMargins(0, 0, 0, 0)
         mb_text_col.setSpacing(1)
@@ -167,27 +215,46 @@ class KStageWindow(QWidget):
         self._artist_label = QLabel("", self._music_bar)
         mb_text_col.addWidget(self._track_label)
         mb_text_col.addWidget(self._artist_label)
-        self._prev_trk_btn = QPushButton("⏮", self._music_bar)
-        self._play_trk_btn = QPushButton("⏯", self._music_bar)
-        self._next_trk_btn = QPushButton("⏭", self._music_bar)
+
+        self._controls_box = QWidget(self._music_bar)
+        ctrl_row = QHBoxLayout(self._controls_box)
+        ctrl_row.setContentsMargins(0, 0, 0, 0)
+        ctrl_row.setSpacing(4)
+        self._prev_trk_btn = QPushButton("⏮", self._controls_box)
+        self._play_trk_btn = QPushButton("⏯", self._controls_box)
+        self._next_trk_btn = QPushButton("⏭", self._controls_box)
         for b in (self._prev_trk_btn, self._play_trk_btn, self._next_trk_btn):
             b.setFixedSize(26, 26)
             b.setCursor(Qt.CursorShape.PointingHandCursor)
+            ctrl_row.addWidget(b)
         self._prev_trk_btn.clicked.connect(self.music.previous_track)
         self._play_trk_btn.clicked.connect(self.music.toggle_play_pause)
         self._next_trk_btn.clicked.connect(self.music.next_track)
 
         mb_row.addWidget(self._cover_label)
         mb_row.addLayout(mb_text_col, 1)
-        mb_row.addWidget(self._prev_trk_btn)
-        mb_row.addWidget(self._play_trk_btn)
-        mb_row.addWidget(self._next_trk_btn)
-        self._root_layout.addWidget(self._music_bar, 0)
+        mb_row.addWidget(self._controls_box)
+        mb_outer.addLayout(mb_row)
+
+        self._music_progress = QProgressBar(self._music_bar)
+        self._music_progress.setRange(0, 1000)
+        self._music_progress.setValue(0)
+        self._music_progress.setTextVisible(False)
+        self._music_progress.setFixedHeight(3)
+        self._music_progress.setVisible(False)
+        mb_outer.addWidget(self._music_progress)
+
+        self._music_slot_below.addWidget(self._music_bar, 0, Qt.AlignmentFlag.AlignHCenter)
 
         # Bottom stage slot (default when clockPosition != "bottom")
         self._bottom_slot = QVBoxLayout()
         self._bottom_slot.setContentsMargins(0, 0, 0, 0)
         self._root_layout.addLayout(self._bottom_slot, 1)
+
+        # Music bar slot: bottom of widget
+        self._music_slot_bottom = QVBoxLayout()
+        self._music_slot_bottom.setContentsMargins(0, 0, 0, 0)
+        self._root_layout.addLayout(self._music_slot_bottom)
 
         # Subtle bottom-right resize grip (visible ONLY when hovered & unlocked)
         self._size_grip = QSizeGrip(self)
@@ -506,30 +573,117 @@ class KStageWindow(QWidget):
             else:
                 show = self.music.is_playing or (self._hovered and self.music.is_paused and bool(self.music.track))
 
+        # Place music bar in requested slot (above_clock | below_clock | bottom)
+        pos = self.cfg.get("musicPosition", "below_clock")
+        target_slot = (
+            self._music_slot_above if pos == "above_clock"
+            else (self._music_slot_bottom if pos == "bottom" else self._music_slot_below)
+        )
+        al = self.cfg.get("clockAlignment", "center")
+        qt_al = Qt.AlignmentFlag.AlignLeft if al == "left" else (Qt.AlignmentFlag.AlignRight if al == "right" else Qt.AlignmentFlag.AlignHCenter)
+        for slot in (self._music_slot_above, self._music_slot_below, self._music_slot_bottom):
+            if slot is not target_slot and slot.indexOf(self._music_bar) >= 0:
+                slot.removeWidget(self._music_bar)
+        if target_slot.indexOf(self._music_bar) < 0:
+            target_slot.addWidget(self._music_bar, 0, qt_al)
+        else:
+            target_slot.setAlignment(self._music_bar, qt_al)
+
         self._music_bar.setVisible(show)
         if not show:
             return
 
         cols = self._colors()
+        style = self.cfg.get("musicLayoutStyle", "card") or "card"
+        size_preset = self.cfg.get("musicSizePreset", "normal") or "normal"
+        art_shape = self.cfg.get("musicArtShape", "rounded") or "rounded"
+        is_pill = style == "pill"
+        is_transparent = style == "transparent"
+        is_vinyl = style == "vinyl"
+        is_compact = size_preset == "compact"
+        is_large = size_preset == "large"
+
+        card_h = (40 if is_pill else 44) if is_compact else ((56 if is_pill else 64) if is_large else (46 if is_pill else 54))
+        cover_s = (28 if is_pill else 30) if is_compact else ((40 if is_pill else 46) if is_large else (32 if is_pill else 38))
+        cover_r = (cover_s / 2.0) if (is_vinyl or art_shape == "circle") else (2.0 if art_shape == "square" else (6.0 if is_compact else 8.0))
+        btn_s = 22 if is_compact else (30 if is_large else 26)
+        btn_p = 26 if is_compact else (34 if is_large else 30)
+        max_w = max(220, min(520, int(self.cfg.get("musicMaxWidth", 340))))
+        bg_op = max(0.0, min(0.92, float(self.cfg.get("musicBgOpacity", 0.56))))
+        rad = (card_h // 2) if is_pill else min(card_h // 2, max(0, int(self.cfg.get("musicCornerRadius", 14))))
+
+        card_hex = safe_hex(self.cfg.get("musicCardColor", ""), "#0f121f")
+        accent_hex = safe_hex(self.cfg.get("musicAccentColor", ""), cols["accent"])
+        cc = QColor(card_hex)
+        ac = QColor(accent_hex)
+
+        self._music_bar.setMaximumWidth(max_w)
+        self._music_bar.setMinimumHeight(card_h)
+        pad_x = 12 if is_pill else 10
+        pad_y = 4 if is_compact else 6
+        self._music_row.setContentsMargins(pad_x, pad_y, pad_x, pad_y)
+
+        bg_css = "transparent" if is_transparent else f"rgba({cc.red()}, {cc.green()}, {cc.blue()}, {int(round(bg_op * 255))})"
+        bd_css = "none" if is_transparent else f"1px solid rgba({ac.red()}, {ac.green()}, {ac.blue()}, {130 if self.music.is_playing else 55})"
         self._music_bar.setStyleSheet(
-            f"QWidget {{ background: rgba(15, 18, 31, 155); border: 1px solid {cols['accent']}; border-radius: 13px; }}"
+            f"QWidget#musicCard {{ background: {bg_css}; border: {bd_css}; border-radius: {rad}px; }}"
             f"QLabel {{ border: none; background: transparent; color: {cols['music']}; }}"
-            f"QPushButton {{ color: {cols['music']}; background: rgba(255,255,255,20); border: none; border-radius: 12px; }}"
-            f"QPushButton:hover {{ background: rgba(196,181,253,85); }}"
+            f"QPushButton {{ color: {cols['music']}; background: rgba({ac.red()},{ac.green()},{ac.blue()},48); border: none; border-radius: {btn_s // 2}px; }}"
+            f"QPushButton:hover {{ background: rgba({ac.red()},{ac.green()},{ac.blue()},110); }}"
+            f"QProgressBar {{ border: none; background: rgba(255,255,255,30); border-radius: 1px; }}"
+            f"QProgressBar::chunk {{ background: {accent_hex}; border-radius: 1px; }}"
         )
+
+        ui_fam = self.cfg.get("uiFontFamily") or self.cfg.get("clockFontFamily") or "Segoe UI"
+        tf = QFont(ui_fam)
+        tf.setPointSizeF(9.0 if is_compact else (11.0 if is_large else 10.0))
+        tf.setWeight(QFont.Weight.DemiBold)
+        self._track_label.setFont(tf)
         self._track_label.setText(self.music.track or self.music.identity or "Música")
-        self._artist_label.setText(self.music.artist or ("Reproduciendo" if self.music.is_playing else "En pausa"))
+
+        sf = QFont(ui_fam)
+        sf.setPointSizeF(7.8 if is_compact else (9.2 if is_large else 8.5))
+        self._artist_label.setFont(sf)
+
+        show_artist = bool(self.cfg.get("musicShowArtist", True))
+        show_album = bool(self.cfg.get("musicShowAlbum", False))
+        show_badge = bool(self.cfg.get("musicShowPlayerBadge", False))
+        sub_parts: list[str] = []
+        if show_artist:
+            sub_parts.append(self.music.artist or ("Reproduciendo" if self.music.is_playing else "En pausa"))
+            if show_album and self.music.album and self.music.album != self.music.artist:
+                sub_parts.append(self.music.album)
+        if show_badge and self.music.identity:
+            sub_parts.append(self.music.identity)
+        self._artist_label.setText(" · ".join(sub_parts))
+        self._artist_label.setVisible(bool(sub_parts))
+
+        show_controls = bool(self.cfg.get("musicShowControls", True))
+        self._controls_box.setVisible(show_controls)
+        self._prev_trk_btn.setFixedSize(btn_s, btn_s)
+        self._play_trk_btn.setFixedSize(btn_p, btn_p)
+        self._next_trk_btn.setFixedSize(btn_s, btn_s)
         self._play_trk_btn.setText("⏸" if self.music.is_playing else "▶")
+
+        show_prog = bool(self.cfg.get("musicShowProgressBar", True)) and self.music.has_timeline
+        self._music_progress.setVisible(show_prog)
+        if show_prog:
+            self._music_progress.setValue(int(round(self.music.progress_ratio * 1000)))
 
         show_art = bool(self.cfg.get("musicShowAlbumArt", True))
         self._cover_label.setVisible(show_art)
         if show_art:
+            self._cover_label.setFixedSize(cover_s, cover_s)
             if self.music.cover_pixmap is not None and not self.music.cover_pixmap.isNull():
-                self._cover_label.setPixmap(
-                    self.music.cover_pixmap.scaled(36, 36, Qt.AspectRatioMode.KeepAspectRatioByExpanding, Qt.TransformationMode.SmoothTransformation)
-                )
+                self._cover_label.setStyleSheet("border: none; background: transparent;")
+                self._cover_label.setPixmap(_round_pixmap(self.music.cover_pixmap, cover_s, cover_r, is_vinyl, accent_hex))
             else:
                 self._cover_label.setPixmap(QPixmap())
+                self._cover_label.setStyleSheet(
+                    f"background: rgba({ac.red()},{ac.green()},{ac.blue()},48); "
+                    f"border: 1px solid rgba({ac.red()},{ac.green()},{ac.blue()},95); "
+                    f"border-radius: {int(cover_r)}px; color: {accent_hex}; font-size: {12 if is_compact else 15}px;"
+                )
                 self._cover_label.setText("♪")
 
     def _dock_pet_to_widget(self) -> None:

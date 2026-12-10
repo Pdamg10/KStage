@@ -8,8 +8,8 @@ import org.kde.kcmutils as KCM
 KCM.SimpleKCM {
     id: appearancePage
 
-    property string cfg_backdropStyle
-    property alias cfg_backdropOpacity: opacitySlider.value
+    property string cfg_backdropStyle: "none"
+    property double cfg_backdropOpacity: 0.32
     property alias cfg_cornerRadius: radiusSpin.value
     property alias cfg_textColor: textColorRow.colorText
     property alias cfg_dateColor: dateColorRow.colorText
@@ -19,8 +19,8 @@ KCM.SimpleKCM {
     property alias cfg_accentColor: accentColorRow.colorText
     property alias cfg_useTextShadow: shadowCheck.checked
     property alias cfg_showQuickBar: quickBarCheck.checked
-    property string cfg_clockPosition
-    property string cfg_uiFontFamily
+    property string cfg_clockPosition: "top"
+    property string cfg_uiFontFamily: ""
 
     property string activePickerTarget: "text"
 
@@ -50,11 +50,10 @@ KCM.SimpleKCM {
         { name: "Rubí Carmesí", text: "#fef2f2", date: "#fecaca", greeting: "#fca5a5", health: "#fee2e2", music: "#fef2f2", accent: "#f87171" },
         { name: "Crema Vintage", text: "#fefce8", date: "#fde68a", greeting: "#f59e0b", health: "#fef9c3", music: "#fefce8", accent: "#f59e0b" },
         { name: "Blanco Puro", text: "#ffffff", date: "#e2e8f0", greeting: "#cbd5e1", health: "#f1f5f9", music: "#ffffff", accent: "#e2e8f0" },
-        { name: "Obsidiana (fondos claros)", text: "#1e1b2e", date: "#4c1d95", greeting: "#7c3aed", health: "#312e81", music: "#1e1b2e", accent: "#7c3aed" },
-        { name: "Tinta Carbón (fondos claros)", text: "#18181b", date: "#3f3f46", greeting: "#0284c7", health: "#27272a", music: "#18181b", accent: "#0284c7" }
+        { name: "Obsidiana (claro)", text: "#1e1b2e", date: "#4c1d95", greeting: "#7c3aed", health: "#312e81", music: "#1e1b2e", accent: "#7c3aed" },
+        { name: "Carbón (claro)", text: "#18181b", date: "#3f3f46", greeting: "#0284c7", health: "#27272a", music: "#18181b", accent: "#0284c7" }
     ]
 
-    // Quick individual letter-color swatches (applies to whichever color field was last focused or clicked)
     readonly property var quickSwatches: [
         "#ffffff", "#f8fafc", "#fef3c7", "#fecdd3",
         "#e9d5ff", "#c4b5fd", "#a78bfa", "#f0abfc",
@@ -63,58 +62,69 @@ KCM.SimpleKCM {
     ]
 
     readonly property var curatedUiFonts: [
-        { family: "Plus Jakarta Sans", tag: "UI moderna y nítida" },
-        { family: "Outfit", tag: "Minimalista limpia" },
-        { family: "Space Grotesk", tag: "Tech geométrica" },
-        { family: "Quicksand", tag: "Suave y amigable" },
+        { family: "Plus Jakarta Sans", tag: "UI moderna" },
+        { family: "Outfit", tag: "Minimalista" },
+        { family: "Space Grotesk", tag: "Geométrica" },
+        { family: "Quicksand", tag: "Suave" },
         { family: "Comfortaa", tag: "Redondeada" },
-        { family: "JetBrainsMono Nerd Font", tag: "Monoespaciada (datos)" },
+        { family: "JetBrainsMono Nerd Font", tag: "Mono" },
         { family: "CaskaydiaCove Nerd Font", tag: "Mono estilizada" },
-        { family: "Fira Sans", tag: "Legible y neutra" },
-        { family: "Cormorant Garamond", tag: "Editorial elegante" },
+        { family: "Fira Sans", tag: "Neutra" },
+        { family: "Cormorant Garamond", tag: "Editorial" },
         { family: "Playfair Display", tag: "Serif clásica" },
-        { family: "Cinzel", tag: "Fantasía / títulos" },
-        { family: "Adwaita Sans", tag: "Sistema moderna" }
+        { family: "Cinzel", tag: "Fantasía" },
+        { family: "Adwaita Sans", tag: "Sistema" }
     ]
 
-    property var uiFontOptions: []
-
-    function buildUiFontOptions() {
+    readonly property var installedFontsSet: {
         const installed = Qt.fontFamilies()
-        const installedSet = {}
+        const map = {}
         for (let i = 0; i < installed.length; i++) {
-            installedSet[installed[i]] = true
+            map[installed[i]] = true
         }
+        return map
+    }
 
+    property string customUiFontEntry: ""
+
+    readonly property var uiFontOptions: {
         const list = [{ label: "Misma del reloj / sistema", value: "" }]
         const added = { "": true }
 
         for (let i = 0; i < curatedUiFonts.length; i++) {
             const item = curatedUiFonts[i]
-            if (installedSet[item.family] && !added[item.family]) {
+            if (installedFontsSet[item.family] && !added[item.family]) {
                 list.push({ label: "★ " + item.family + " — " + item.tag, value: item.family })
                 added[item.family] = true
             }
         }
 
-        for (let i = 0; i < installed.length; i++) {
-            const fam = installed[i]
-            if (!added[fam] && !fam.endsWith(".pcf")) {
-                list.push({ label: fam, value: fam })
-                added[fam] = true
-            }
+        const extra = (customUiFontEntry || "").trim()
+        if (extra.length > 0 && !added[extra]) {
+            list.push({ label: extra + " (personalizada)", value: extra })
         }
-        uiFontOptions = list
+        return list
     }
 
-    function indexOfOption(options, value, fallbackIndex) {
+    function syncCustomUiFontEntry(fam) {
+        const clean = (fam || "").trim()
+        if (!clean) return
+        for (let i = 0; i < curatedUiFonts.length; i++) {
+            if (curatedUiFonts[i].family === clean && installedFontsSet[clean]) return
+        }
+        if (customUiFontEntry !== clean) {
+            customUiFontEntry = clean
+        }
+    }
+
+    function indexOfOption(options, val, fallbackIndex) {
         for (let i = 0; i < options.length; i++) {
-            if (options[i].value === value) {
-                return i
-            }
+            if (options[i].value === val) return i
         }
         return fallbackIndex
     }
+
+    Component.onCompleted: syncCustomUiFontEntry(cfg_uiFontFamily)
 
     function safePreviewColor(raw, fallback) {
         const s = (raw || "").trim()
@@ -156,17 +166,6 @@ KCM.SimpleKCM {
     readonly property color resolvedHealthPreview: safePreviewColor(healthColorRow.colorText, resolvedTextPreview.toString())
     readonly property color resolvedMusicPreview: safePreviewColor(musicColorRow.colorText, resolvedTextPreview.toString())
 
-    onCfg_backdropStyleChanged: backdropCombo.currentIndex = indexOfOption(backdropOptions, cfg_backdropStyle, 0)
-    onCfg_clockPositionChanged: positionCombo.currentIndex = indexOfOption(positionOptions, cfg_clockPosition, 0)
-    onCfg_uiFontFamilyChanged: uiFontCombo.currentIndex = indexOfOption(uiFontOptions, cfg_uiFontFamily, 0)
-
-    Component.onCompleted: {
-        buildUiFontOptions()
-        backdropCombo.currentIndex = indexOfOption(backdropOptions, cfg_backdropStyle, 0)
-        positionCombo.currentIndex = indexOfOption(positionOptions, cfg_clockPosition, 0)
-        uiFontCombo.currentIndex = indexOfOption(uiFontOptions, cfg_uiFontFamily, 0)
-    }
-
     ColorDialog {
         id: nativeColorDialog
         title: "Elegir color"
@@ -175,6 +174,17 @@ KCM.SimpleKCM {
                 appearancePage.activePickerTarget,
                 appearancePage.colorToHex(selectedColor)
             )
+        }
+    }
+
+    FontDialog {
+        id: uiFontDialog
+        title: "Elegir fuente secundaria"
+        onAccepted: {
+            if (selectedFont && selectedFont.family) {
+                appearancePage.syncCustomUiFontEntry(selectedFont.family)
+                appearancePage.cfg_uiFontFamily = selectedFont.family
+            }
         }
     }
 
@@ -238,14 +248,22 @@ KCM.SimpleKCM {
     }
 
     Kirigami.FormLayout {
+        wideMode: appearancePage.width >= Kirigami.Units.gridUnit * 24
+
         ComboBox {
             id: backdropCombo
             Kirigami.FormData.label: "Fondo del widget:"
+            Layout.fillWidth: true
+            Layout.maximumWidth: Kirigami.Units.gridUnit * 20
             textRole: "label"
+            valueRole: "value"
             model: appearancePage.backdropOptions
-            currentIndex: appearancePage.indexOfOption(appearancePage.backdropOptions, appearancePage.cfg_backdropStyle, 0)
             onActivated: function(index) {
-                appearancePage.cfg_backdropStyle = appearancePage.backdropOptions[index].value
+                const v = valueAt(index)
+                if (v !== undefined) appearancePage.cfg_backdropStyle = v
+            }
+            Binding on currentIndex {
+                value: appearancePage.indexOfOption(appearancePage.backdropOptions, appearancePage.cfg_backdropStyle, 0)
             }
         }
 
@@ -258,11 +276,13 @@ KCM.SimpleKCM {
                 from: 0.08
                 to: 0.80
                 stepSize: 0.02
+                value: appearancePage.cfg_backdropOpacity
                 Layout.preferredWidth: 180
+                onMoved: appearancePage.cfg_backdropOpacity = Math.round(value * 100) / 100
             }
 
             Label {
-                text: Math.round(opacitySlider.value * 100) + "%"
+                text: Math.round(appearancePage.cfg_backdropOpacity * 100) + "%"
                 Layout.minimumWidth: 42
             }
         }
@@ -278,47 +298,75 @@ KCM.SimpleKCM {
         ComboBox {
             id: positionCombo
             Kirigami.FormData.label: "Posición del reloj:"
+            Layout.fillWidth: true
+            Layout.maximumWidth: Kirigami.Units.gridUnit * 20
             textRole: "label"
+            valueRole: "value"
             model: appearancePage.positionOptions
-            currentIndex: appearancePage.indexOfOption(appearancePage.positionOptions, appearancePage.cfg_clockPosition, 0)
             onActivated: function(index) {
-                appearancePage.cfg_clockPosition = appearancePage.positionOptions[index].value
+                const v = valueAt(index)
+                if (v !== undefined) appearancePage.cfg_clockPosition = v
+            }
+            Binding on currentIndex {
+                value: appearancePage.indexOfOption(appearancePage.positionOptions, appearancePage.cfg_clockPosition, 0)
             }
         }
 
         CheckBox {
             id: quickBarCheck
             Kirigami.FormData.label: "Cambio rápido:"
-            text: "Mostrar barra flotante al pasar el cursor (Reloj · Mascota · Media)"
+            text: "Barra flotante al pasar el cursor (Reloj · Mascota · Media)"
         }
 
         Kirigami.Separator {
             Kirigami.FormData.isSection: true
-            Kirigami.FormData.label: "Tipografía General (Fecha, Salud, Música y Módulos)"
+            Kirigami.FormData.label: "Tipografía General"
         }
 
-        ComboBox {
-            id: uiFontCombo
+        RowLayout {
             Kirigami.FormData.label: "Fuente secundaria:"
             Layout.fillWidth: true
-            textRole: "label"
-            model: appearancePage.uiFontOptions
-            currentIndex: appearancePage.indexOfOption(appearancePage.uiFontOptions, appearancePage.cfg_uiFontFamily, 0)
-            onActivated: function(index) {
-                appearancePage.cfg_uiFontFamily = appearancePage.uiFontOptions[index].value
+            Layout.maximumWidth: Kirigami.Units.gridUnit * 22
+            spacing: 6
+
+            ComboBox {
+                id: uiFontCombo
+                Layout.fillWidth: true
+                textRole: "label"
+                valueRole: "value"
+                model: appearancePage.uiFontOptions
+                onActivated: function(index) {
+                    const v = valueAt(index)
+                    if (v !== undefined) appearancePage.cfg_uiFontFamily = v
+                }
+                Binding on currentIndex {
+                    value: appearancePage.indexOfOption(appearancePage.uiFontOptions, appearancePage.cfg_uiFontFamily, 0)
+                }
+            }
+
+            Button {
+                text: "Todas..."
+                icon.name: "preferences-desktop-font"
+                onClicked: {
+                    if (appearancePage.cfg_uiFontFamily) {
+                        uiFontDialog.selectedFont = Qt.font({ family: appearancePage.cfg_uiFontFamily, pointSize: 12 })
+                    }
+                    uiFontDialog.open()
+                }
             }
         }
 
         Kirigami.Separator {
             Kirigami.FormData.isSection: true
-            Kirigami.FormData.label: "Colores de Todas las Letras y Temas"
+            Kirigami.FormData.label: "Colores de Letras y Temas"
         }
 
         // Live multi-element typography & color preview
         Rectangle {
             Kirigami.FormData.label: "Vista previa:"
             Layout.fillWidth: true
-            implicitWidth: 340
+            Layout.maximumWidth: Kirigami.Units.gridUnit * 22
+            implicitWidth: 280
             implicitHeight: previewCol.implicitHeight + 20
             radius: 12
             color: appearancePage.isDarkColor(appearancePage.resolvedTextPreview.toString())
@@ -395,6 +443,8 @@ KCM.SimpleKCM {
         Flow {
             Kirigami.FormData.label: "Paletas completas:"
             Layout.fillWidth: true
+            Layout.preferredWidth: Kirigami.Units.gridUnit * 22
+            Layout.maximumWidth: Kirigami.Units.gridUnit * 24
             spacing: 6
 
             Repeater {
@@ -442,6 +492,8 @@ KCM.SimpleKCM {
         ColumnLayout {
             Kirigami.FormData.label: "Muestras rápidas:"
             Layout.fillWidth: true
+            Layout.preferredWidth: Kirigami.Units.gridUnit * 22
+            Layout.maximumWidth: Kirigami.Units.gridUnit * 24
             spacing: 4
 
             Flow {
@@ -475,9 +527,10 @@ KCM.SimpleKCM {
             Label {
                 opacity: 0.68
                 font.pointSize: Kirigami.Theme.smallFont.pointSize
-                text: "Haz clic en un campo de color abajo y luego toca cualquier muestra (o pulsa Elegir para el selector libre)."
+                text: "Haz clic en un campo de color abajo y toca una muestra (o pulsa Elegir)."
                 wrapMode: Text.WordWrap
                 Layout.fillWidth: true
+                Layout.preferredWidth: Kirigami.Units.gridUnit * 20
             }
         }
 

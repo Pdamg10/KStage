@@ -61,7 +61,22 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "musicPlayerMode": "any",  # any | custom_priority | custom_only | off
     "musicPreferredPlayer": "",
     "musicVisibility": "active",  # playing | active | always
+    "musicLayoutStyle": "card",  # card | pill | transparent | vinyl
+    "musicSizePreset": "normal",  # compact | normal | large
+    "musicPosition": "below_clock",  # below_clock | above_clock | bottom
     "musicShowAlbumArt": True,
+    "musicArtShape": "rounded",  # rounded | circle | square
+    "musicShowArtist": True,
+    "musicShowAlbum": False,
+    "musicShowControls": True,
+    "musicShowProgressBar": True,
+    "musicShowPlayerBadge": False,
+    "musicWheelVolume": True,
+    "musicMaxWidth": 340,
+    "musicBgOpacity": 0.56,
+    "musicCornerRadius": 14,
+    "musicCardColor": "",
+    "musicAccentColor": "",
     # Stage
     "stageMode": "pet",  # none | pet | media
     "petName": "Kumo",

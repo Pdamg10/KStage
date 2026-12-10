@@ -42,6 +42,9 @@ PlasmoidItem {
         readonly property string healthDisplayMode: Plasmoid.configuration.healthDisplayMode || "smart"
         readonly property string musicPlayerMode: Plasmoid.configuration.musicPlayerMode || "any"
         readonly property string musicPreferredPlayer: Plasmoid.configuration.musicPreferredPlayer || ""
+        readonly property string musicPosition: Plasmoid.configuration.musicPosition || "below_clock"
+        readonly property color musicCardColor: safeColor(Plasmoid.configuration.musicCardColor, "#0f121f")
+        readonly property color musicAccentColor: safeColor(Plasmoid.configuration.musicAccentColor, accentColor.toString())
 
         readonly property url resolvedStageSource: {
             if (stageMode === "pet" && !petFreeRoam) return Qt.resolvedUrl("stages/PetStage.qml")
@@ -72,6 +75,8 @@ PlasmoidItem {
             sourceComponent: MusicBridge {
                 playerMode: desktopStage.musicPlayerMode
                 preferredPlayer: desktopStage.musicPreferredPlayer
+                trackProgressEnabled: Plasmoid.configuration.musicShowProgressBar
+                    && (musicBarAbove.shouldShow || musicBarBelow.shouldShow || musicBarBottom.shouldShow)
             }
         }
 
@@ -157,6 +162,34 @@ PlasmoidItem {
                 onLoaded: desktopStage.bindStageItem(item)
             }
 
+            // Music Bar slot: above clock
+            MusicBar {
+                id: musicBarAbove
+                visible: desktopStage.musicPosition === "above_clock"
+                Layout.fillWidth: true
+                music: visible ? musicBridgeLoader.item : null
+                hovered: stageHover.hovered
+                visibilityMode: Plasmoid.configuration.musicVisibility || "active"
+                layoutStyle: Plasmoid.configuration.musicLayoutStyle || "card"
+                sizePreset: Plasmoid.configuration.musicSizePreset || "normal"
+                artShape: Plasmoid.configuration.musicArtShape || "rounded"
+                showAlbumArt: Plasmoid.configuration.musicShowAlbumArt
+                showArtist: Plasmoid.configuration.musicShowArtist
+                showAlbum: Plasmoid.configuration.musicShowAlbum
+                showControls: Plasmoid.configuration.musicShowControls
+                showProgressBar: Plasmoid.configuration.musicShowProgressBar
+                showPlayerBadge: Plasmoid.configuration.musicShowPlayerBadge
+                wheelVolume: Plasmoid.configuration.musicWheelVolume
+                maxWidth: Plasmoid.configuration.musicMaxWidth
+                bgOpacity: Plasmoid.configuration.musicBgOpacity
+                cornerRadius: Plasmoid.configuration.musicCornerRadius
+                cardColor: desktopStage.musicCardColor
+                uiFontFamily: desktopStage.uiFontFamily
+                textColor: desktopStage.musicTextColor
+                accentColor: desktopStage.musicAccentColor
+                alignment: Plasmoid.configuration.clockAlignment
+            }
+
             // Phase 1: Core Clock, Day & Date
             CoreClock {
                 id: coreClock
@@ -200,17 +233,31 @@ PlasmoidItem {
                 alignment: Plasmoid.configuration.clockAlignment
             }
 
-            // Phase 3: Discreet Custom Music Player Mini-Bar (MPRIS2 event-driven)
+            // Music Bar slot: below clock (default)
             MusicBar {
-                id: musicBar
+                id: musicBarBelow
+                visible: desktopStage.musicPosition !== "above_clock" && desktopStage.musicPosition !== "bottom"
                 Layout.fillWidth: true
-                music: musicBridgeLoader.item
+                music: visible ? musicBridgeLoader.item : null
                 hovered: stageHover.hovered
                 visibilityMode: Plasmoid.configuration.musicVisibility || "active"
+                layoutStyle: Plasmoid.configuration.musicLayoutStyle || "card"
+                sizePreset: Plasmoid.configuration.musicSizePreset || "normal"
+                artShape: Plasmoid.configuration.musicArtShape || "rounded"
                 showAlbumArt: Plasmoid.configuration.musicShowAlbumArt
+                showArtist: Plasmoid.configuration.musicShowArtist
+                showAlbum: Plasmoid.configuration.musicShowAlbum
+                showControls: Plasmoid.configuration.musicShowControls
+                showProgressBar: Plasmoid.configuration.musicShowProgressBar
+                showPlayerBadge: Plasmoid.configuration.musicShowPlayerBadge
+                wheelVolume: Plasmoid.configuration.musicWheelVolume
+                maxWidth: Plasmoid.configuration.musicMaxWidth
+                bgOpacity: Plasmoid.configuration.musicBgOpacity
+                cornerRadius: Plasmoid.configuration.musicCornerRadius
+                cardColor: desktopStage.musicCardColor
                 uiFontFamily: desktopStage.uiFontFamily
                 textColor: desktopStage.musicTextColor
-                accentColor: desktopStage.accentColor
+                accentColor: desktopStage.musicAccentColor
                 alignment: Plasmoid.configuration.clockAlignment
             }
 
@@ -225,6 +272,34 @@ PlasmoidItem {
                 visible: active
                 source: active ? desktopStage.resolvedStageSource : ""
                 onLoaded: desktopStage.bindStageItem(item)
+            }
+
+            // Music Bar slot: bottom of widget
+            MusicBar {
+                id: musicBarBottom
+                visible: desktopStage.musicPosition === "bottom"
+                Layout.fillWidth: true
+                music: visible ? musicBridgeLoader.item : null
+                hovered: stageHover.hovered
+                visibilityMode: Plasmoid.configuration.musicVisibility || "active"
+                layoutStyle: Plasmoid.configuration.musicLayoutStyle || "card"
+                sizePreset: Plasmoid.configuration.musicSizePreset || "normal"
+                artShape: Plasmoid.configuration.musicArtShape || "rounded"
+                showAlbumArt: Plasmoid.configuration.musicShowAlbumArt
+                showArtist: Plasmoid.configuration.musicShowArtist
+                showAlbum: Plasmoid.configuration.musicShowAlbum
+                showControls: Plasmoid.configuration.musicShowControls
+                showProgressBar: Plasmoid.configuration.musicShowProgressBar
+                showPlayerBadge: Plasmoid.configuration.musicShowPlayerBadge
+                wheelVolume: Plasmoid.configuration.musicWheelVolume
+                maxWidth: Plasmoid.configuration.musicMaxWidth
+                bgOpacity: Plasmoid.configuration.musicBgOpacity
+                cornerRadius: Plasmoid.configuration.musicCornerRadius
+                cardColor: desktopStage.musicCardColor
+                uiFontFamily: desktopStage.uiFontFamily
+                textColor: desktopStage.musicTextColor
+                accentColor: desktopStage.musicAccentColor
+                alignment: Plasmoid.configuration.clockAlignment
             }
 
             // Bottom spacer when clock is top or centered and no stage is active

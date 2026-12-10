@@ -10,11 +10,11 @@ import "../stages/pixelPets.js" as PixelPets
 KCM.SimpleKCM {
     id: stagePage
 
-    property string cfg_stageMode
+    property string cfg_stageMode: "none"
 
     // Pet (Kumo) settings
     property alias cfg_petName: petNameField.text
-    property string cfg_petAvatarMode
+    property string cfg_petAvatarMode: "kumo"
     property alias cfg_petCustomImage: petImageField.text
     property alias cfg_petSize: petSizeSpin.value
     property alias cfg_petAutoWander: petWanderCheck.checked
@@ -25,14 +25,14 @@ KCM.SimpleKCM {
     property alias cfg_petAlwaysOnTop: petOnTopCheck.checked
 
     // Media settings
-    property string cfg_mediaSourceType
+    property string cfg_mediaSourceType: "file"
     property alias cfg_mediaFilePath: filePathField.text
     property alias cfg_mediaFolderPath: folderPathField.text
-    property string cfg_mediaFitMode
+    property string cfg_mediaFitMode: "contain"
     property alias cfg_mediaCornerRadius: mediaRadiusSpin.value
-    property alias cfg_mediaOpacity: mediaOpacitySlider.value
+    property double cfg_mediaOpacity: 1.0
     property alias cfg_mediaMuted: mediaMutedCheck.checked
-    property alias cfg_mediaVolume: mediaVolumeSlider.value
+    property double cfg_mediaVolume: 0.5
     property alias cfg_mediaPauseOnBattery: pauseBatteryCheck.checked
 
     readonly property var stageModeOptions: [
@@ -56,15 +56,6 @@ KCM.SimpleKCM {
         { label: "Llenar marco (recorte suave)", value: "cover" }
     ]
 
-    function indexOfOption(options, value, fallbackIndex) {
-        for (let i = 0; i < options.length; i++) {
-            if (options[i].value === value) {
-                return i
-            }
-        }
-        return fallbackIndex
-    }
-
     function stripFileScheme(urlVal) {
         let s = String(urlVal || "")
         if (s.startsWith("file://")) {
@@ -73,29 +64,16 @@ KCM.SimpleKCM {
         return s
     }
 
+    function indexOfOption(options, val, fallbackIndex) {
+        for (let i = 0; i < options.length; i++) {
+            if (options[i].value === val) return i
+        }
+        return fallbackIndex
+    }
+
     readonly property bool isPetMode: cfg_stageMode === "pet"
     readonly property bool isMediaMode: cfg_stageMode === "media"
     readonly property bool isPixelPetSelected: cfg_petAvatarMode !== "kumo" && cfg_petAvatarMode !== "custom"
-
-    onCfg_stageModeChanged: {
-        if (stageModeCombo) stageModeCombo.currentIndex = indexOfOption(stageModeOptions, cfg_stageMode, 0)
-    }
-    onCfg_petAvatarModeChanged: {
-        if (petAvatarCombo) petAvatarCombo.currentIndex = indexOfOption(petAvatarOptions, cfg_petAvatarMode, 0)
-    }
-    onCfg_mediaSourceTypeChanged: {
-        if (sourceTypeCombo) sourceTypeCombo.currentIndex = indexOfOption(sourceTypeOptions, cfg_mediaSourceType, 0)
-    }
-    onCfg_mediaFitModeChanged: {
-        if (fitModeCombo) fitModeCombo.currentIndex = indexOfOption(fitModeOptions, cfg_mediaFitMode, 0)
-    }
-
-    Component.onCompleted: {
-        stageModeCombo.currentIndex = indexOfOption(stageModeOptions, cfg_stageMode, 0)
-        petAvatarCombo.currentIndex = indexOfOption(petAvatarOptions, cfg_petAvatarMode, 0)
-        sourceTypeCombo.currentIndex = indexOfOption(sourceTypeOptions, cfg_mediaSourceType, 0)
-        fitModeCombo.currentIndex = indexOfOption(fitModeOptions, cfg_mediaFitMode, 0)
-    }
 
     FileDialog {
         id: petSpriteDialog
@@ -132,23 +110,33 @@ KCM.SimpleKCM {
     }
 
     Kirigami.FormLayout {
+        wideMode: stagePage.width >= Kirigami.Units.gridUnit * 24
+
         ComboBox {
             id: stageModeCombo
             Kirigami.FormData.label: "Modo del escenario:"
             Layout.fillWidth: true
+            Layout.maximumWidth: Kirigami.Units.gridUnit * 22
             textRole: "label"
+            valueRole: "value"
             model: stagePage.stageModeOptions
             onActivated: function(index) {
-                stagePage.cfg_stageMode = stagePage.stageModeOptions[index].value
+                const v = valueAt(index)
+                if (v !== undefined) stagePage.cfg_stageMode = v
+            }
+            Binding on currentIndex {
+                value: stagePage.indexOfOption(stagePage.stageModeOptions, stagePage.cfg_stageMode, 0)
             }
         }
 
         Label {
             Layout.fillWidth: true
+            Layout.preferredWidth: Kirigami.Units.gridUnit * 20
+            Layout.maximumWidth: Kirigami.Units.gridUnit * 24
             wrapMode: Text.WordWrap
             opacity: 0.72
             font.pointSize: Kirigami.Theme.smallFont.pointSize
-            text: "Recuerda pulsar Aplicar después de elegir el modo. Solo el modo activo vive en memoria."
+            text: "Pulsa Aplicar para activar el modo elegido. Solo el modo activo se mantiene en memoria."
         }
 
         // === PET (KUMO) SECTION ===
@@ -161,6 +149,8 @@ KCM.SimpleKCM {
         TextField {
             id: petNameField
             Kirigami.FormData.label: "Nombre:"
+            Layout.fillWidth: true
+            Layout.maximumWidth: Kirigami.Units.gridUnit * 18
             visible: stagePage.isPetMode
             placeholderText: "Kumo"
         }
@@ -170,30 +160,46 @@ KCM.SimpleKCM {
             Kirigami.FormData.label: "Categoría:"
             visible: stagePage.isPetMode
             Layout.fillWidth: true
+            Layout.maximumWidth: Kirigami.Units.gridUnit * 22
             textRole: "label"
+            valueRole: "value"
             model: stagePage.petCategoryOptions
             onActivated: function(index) {
-                stagePage.petCategoryFilter = stagePage.petCategoryOptions[index].value
+                const cat = valueAt(index)
+                if (cat === undefined) return
+                stagePage.petCategoryFilter = cat
                 const opts = stagePage.petAvatarOptions
-                const foundIdx = stagePage.indexOfOption(opts, stagePage.cfg_petAvatarMode, -1)
-                if (foundIdx >= 0) {
-                    petAvatarCombo.currentIndex = foundIdx
-                } else if (opts.length > 0) {
-                    petAvatarCombo.currentIndex = 0
+                let found = false
+                for (let i = 0; i < opts.length; i++) {
+                    if (opts[i].value === stagePage.cfg_petAvatarMode) {
+                        found = true
+                        break
+                    }
+                }
+                if (!found && opts.length > 0) {
                     stagePage.cfg_petAvatarMode = opts[0].value
                 }
+            }
+            Binding on currentIndex {
+                value: stagePage.indexOfOption(stagePage.petCategoryOptions, stagePage.petCategoryFilter, 0)
             }
         }
 
         ComboBox {
             id: petAvatarCombo
-            Kirigami.FormData.label: "Tipo de mascota:"
+            Kirigami.FormData.label: "Personaje:"
             visible: stagePage.isPetMode
             Layout.fillWidth: true
+            Layout.maximumWidth: Kirigami.Units.gridUnit * 22
             textRole: "label"
+            valueRole: "value"
             model: stagePage.petAvatarOptions
             onActivated: function(index) {
-                stagePage.cfg_petAvatarMode = stagePage.petAvatarOptions[index].value
+                const v = valueAt(index)
+                if (v !== undefined) stagePage.cfg_petAvatarMode = v
+            }
+            Binding on currentIndex {
+                value: stagePage.indexOfOption(stagePage.petAvatarOptions, stagePage.cfg_petAvatarMode, 0)
             }
         }
 
@@ -201,6 +207,8 @@ KCM.SimpleKCM {
         Rectangle {
             Kirigami.FormData.label: "Vista previa:"
             visible: stagePage.isPetMode
+            Layout.fillWidth: true
+            Layout.maximumWidth: Kirigami.Units.gridUnit * 22
             implicitWidth: 230
             implicitHeight: 84
             radius: 12
@@ -289,6 +297,7 @@ KCM.SimpleKCM {
             Kirigami.FormData.label: "Sprite / GIF:"
             visible: stagePage.isPetMode && stagePage.cfg_petAvatarMode === "custom"
             Layout.fillWidth: true
+            Layout.maximumWidth: Kirigami.Units.gridUnit * 22
             spacing: 6
 
             TextField {
@@ -316,32 +325,32 @@ KCM.SimpleKCM {
             id: petFreeRoamCheck
             Kirigami.FormData.label: "Libertad en pantalla:"
             visible: stagePage.isPetMode
-            text: "Mascota libre por toda la pantalla (sin límite del tamaño del widget)"
+            text: "Mascota libre por toda la pantalla"
         }
 
         CheckBox {
             id: petOnTopCheck
             visible: stagePage.isPetMode && petFreeRoamCheck.checked
-            text: "Mantener mascota siempre visible encima de las ventanas"
+            text: "Mantener siempre visible encima de las ventanas"
         }
 
         CheckBox {
             id: petWanderCheck
             Kirigami.FormData.label: "Comportamiento:"
             visible: stagePage.isPetMode
-            text: "Pasear sola por la zona y hacer expresiones/acciones aleatorias"
+            text: "Pasear sola y hacer expresiones aleatorias"
         }
 
         CheckBox {
             id: petHealthCheck
             visible: stagePage.isPetMode
-            text: "Reaccionar a la salud del equipo (calor, batería baja, carga alta)"
+            text: "Reaccionar a la salud del equipo (calor, batería, carga)"
         }
 
         CheckBox {
             id: petMusicCheck
             visible: stagePage.isPetMode
-            text: "Bailar / ponerse audífonos cuando suena tu reproductor de música"
+            text: "Bailar y usar audífonos al sonar música"
         }
 
         CheckBox {
@@ -353,10 +362,12 @@ KCM.SimpleKCM {
         Label {
             visible: stagePage.isPetMode
             Layout.fillWidth: true
+            Layout.preferredWidth: Kirigami.Units.gridUnit * 20
+            Layout.maximumWidth: Kirigami.Units.gridUnit * 24
             wrapMode: Text.WordWrap
             opacity: 0.72
             font.pointSize: Kirigami.Theme.smallFont.pointSize
-            text: "Interacciones: arrastra para levantar y lanzar (gravedad + rebote), clic para reacciones variadas, o varios clics seguidos para cosquillas. Si tu widget es muy bajito, estíralo un poco hacia abajo en Modo Edición."
+            text: "Arrastra para levantar y lanzar (gravedad + rebote), clic para reacciones o varios clics seguidos para cosquillas."
         }
 
         // === MEDIA SECTION ===
@@ -371,10 +382,16 @@ KCM.SimpleKCM {
             Kirigami.FormData.label: "Origen:"
             visible: stagePage.isMediaMode
             Layout.fillWidth: true
+            Layout.maximumWidth: Kirigami.Units.gridUnit * 22
             textRole: "label"
+            valueRole: "value"
             model: stagePage.sourceTypeOptions
             onActivated: function(index) {
-                stagePage.cfg_mediaSourceType = stagePage.sourceTypeOptions[index].value
+                const v = valueAt(index)
+                if (v !== undefined) stagePage.cfg_mediaSourceType = v
+            }
+            Binding on currentIndex {
+                value: stagePage.indexOfOption(stagePage.sourceTypeOptions, stagePage.cfg_mediaSourceType, 0)
             }
         }
 
@@ -382,6 +399,7 @@ KCM.SimpleKCM {
             Kirigami.FormData.label: "Archivo:"
             visible: stagePage.isMediaMode && stagePage.cfg_mediaSourceType !== "folder"
             Layout.fillWidth: true
+            Layout.maximumWidth: Kirigami.Units.gridUnit * 22
             spacing: 6
 
             TextField {
@@ -401,6 +419,7 @@ KCM.SimpleKCM {
             Kirigami.FormData.label: "Carpeta:"
             visible: stagePage.isMediaMode && stagePage.cfg_mediaSourceType === "folder"
             Layout.fillWidth: true
+            Layout.maximumWidth: Kirigami.Units.gridUnit * 22
             spacing: 6
 
             TextField {
@@ -420,10 +439,17 @@ KCM.SimpleKCM {
             id: fitModeCombo
             Kirigami.FormData.label: "Encuadre:"
             visible: stagePage.isMediaMode
+            Layout.fillWidth: true
+            Layout.maximumWidth: Kirigami.Units.gridUnit * 20
             textRole: "label"
+            valueRole: "value"
             model: stagePage.fitModeOptions
             onActivated: function(index) {
-                stagePage.cfg_mediaFitMode = stagePage.fitModeOptions[index].value
+                const v = valueAt(index)
+                if (v !== undefined) stagePage.cfg_mediaFitMode = v
+            }
+            Binding on currentIndex {
+                value: stagePage.indexOfOption(stagePage.fitModeOptions, stagePage.cfg_mediaFitMode, 0)
             }
         }
 
@@ -444,11 +470,13 @@ KCM.SimpleKCM {
                 from: 0.20
                 to: 1.0
                 stepSize: 0.05
+                value: stagePage.cfg_mediaOpacity
                 Layout.preferredWidth: 180
+                onMoved: stagePage.cfg_mediaOpacity = Math.round(value * 100) / 100
             }
 
             Label {
-                text: Math.round(mediaOpacitySlider.value * 100) + "%"
+                text: Math.round(stagePage.cfg_mediaOpacity * 100) + "%"
                 Layout.minimumWidth: 42
             }
         }
@@ -457,7 +485,7 @@ KCM.SimpleKCM {
             id: pauseBatteryCheck
             Kirigami.FormData.label: "Ahorro de energía:"
             visible: stagePage.isMediaMode
-            text: "Pausar automáticamente GIFs y videos al usar batería"
+            text: "Pausar GIFs y videos al usar batería"
         }
 
         CheckBox {
@@ -477,11 +505,13 @@ KCM.SimpleKCM {
                 from: 0.0
                 to: 1.0
                 stepSize: 0.05
+                value: stagePage.cfg_mediaVolume
                 Layout.preferredWidth: 180
+                onMoved: stagePage.cfg_mediaVolume = Math.round(value * 100) / 100
             }
 
             Label {
-                text: Math.round(mediaVolumeSlider.value * 100) + "%"
+                text: Math.round(stagePage.cfg_mediaVolume * 100) + "%"
                 Layout.minimumWidth: 42
             }
         }

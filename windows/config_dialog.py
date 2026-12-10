@@ -561,13 +561,63 @@ class ConfigDialog(QDialog):
 
         self.music_vis_combo = QComboBox()
         for lbl, val in (
-            ("Cuando haya pista cargada (reproduciendo o en pausa)", "active"),
+            ("Con pista cargada (play o pausa)", "active"),
             ("Solo mientras suena música", "playing"),
             ("Siempre que el reproductor esté abierto", "always"),
         ):
             self.music_vis_combo.addItem(lbl, val)
 
-        self.music_art_chk = QCheckBox("Mostrar carátula del álbum")
+        self.music_style_combo = QComboBox()
+        for lbl, val in (
+            ("Tarjeta clásica (glass)", "card"),
+            ("Píldora compacta (cápsula)", "pill"),
+            ("Flotante sin fondo (transparente)", "transparent"),
+            ("Vinilo / Disco", "vinyl"),
+        ):
+            self.music_style_combo.addItem(lbl, val)
+
+        self.music_size_combo = QComboBox()
+        for lbl, val in (("Compacto", "compact"), ("Normal", "normal"), ("Grande", "large")):
+            self.music_size_combo.addItem(lbl, val)
+
+        self.music_pos_combo = QComboBox()
+        for lbl, val in (
+            ("Debajo del reloj y salud", "below_clock"),
+            ("Encima del reloj", "above_clock"),
+            ("Al fondo del widget", "bottom"),
+        ):
+            self.music_pos_combo.addItem(lbl, val)
+
+        self.music_art_shape_combo = QComboBox()
+        for lbl, val in (("Redondeada", "rounded"), ("Circular", "circle"), ("Cuadrada", "square")):
+            self.music_art_shape_combo.addItem(lbl, val)
+
+        self.music_max_w_spin = QSpinBox()
+        self.music_max_w_spin.setRange(220, 520)
+        self.music_max_w_spin.setSingleStep(10)
+
+        op_box = QWidget()
+        op_row = QHBoxLayout(op_box)
+        op_row.setContentsMargins(0, 0, 0, 0)
+        self.music_op_slider = QSlider(Qt.Orientation.Horizontal)
+        self.music_op_slider.setRange(0, 90)
+        self.music_op_lbl = QLabel("56%")
+        self.music_op_slider.valueChanged.connect(lambda v: self.music_op_lbl.setText(f"{v}%"))
+        op_row.addWidget(self.music_op_slider, 1)
+        op_row.addWidget(self.music_op_lbl)
+
+        self.music_rad_spin = QSpinBox()
+        self.music_rad_spin.setRange(0, 28)
+
+        self.music_card_color_row = _ColorRow("music_card", "#0f121f", "#0f121f (def.)", True)
+        self.music_accent_color_row = _ColorRow("music_accent", "#c4b5fd", "Heredar acento", True)
+
+        self.music_art_chk = QCheckBox("Carátula del álbum")
+        self.music_artist_chk = QCheckBox("Nombre del artista / estado")
+        self.music_album_chk = QCheckBox("Nombre del álbum junto al artista")
+        self.music_badge_chk = QCheckBox("Etiqueta del reproductor activo")
+        self.music_controls_chk = QCheckBox("Botones de control (⏮ · ▶/⏸ · ⏭)")
+        self.music_progress_chk = QCheckBox("Barra de progreso sutil")
 
         hint = QLabel("En Windows se conecta a los controles multimedia del sistema (SMTC) para leer Spotify, navegadores, VLC y apps modernas.")
         hint.setWordWrap(True)
@@ -575,7 +625,21 @@ class ConfigDialog(QDialog):
         form.addRow("Reproductor:", self.music_mode_combo)
         form.addRow("Reproductor favorito:", self.music_pref_edit)
         form.addRow("Mostrar barra:", self.music_vis_combo)
-        form.addRow("Portada:", self.music_art_chk)
+        form.addRow("Estilo visual:", self.music_style_combo)
+        form.addRow("Tamaño:", self.music_size_combo)
+        form.addRow("Ubicación:", self.music_pos_combo)
+        form.addRow("Forma carátula:", self.music_art_shape_combo)
+        form.addRow("Ancho máximo (px):", self.music_max_w_spin)
+        form.addRow("Opacidad fondo:", op_box)
+        form.addRow("Redondeo tarjeta:", self.music_rad_spin)
+        form.addRow("Color de tarjeta:", self.music_card_color_row)
+        form.addRow("Color de acento:", self.music_accent_color_row)
+        form.addRow("Mostrar:", self.music_art_chk)
+        form.addRow("", self.music_artist_chk)
+        form.addRow("", self.music_album_chk)
+        form.addRow("", self.music_badge_chk)
+        form.addRow("", self.music_controls_chk)
+        form.addRow("", self.music_progress_chk)
         form.addRow("", hint)
 
         self.tabs.addTab(self._wrap_scroll(w), "Música")
@@ -650,7 +714,21 @@ class ConfigDialog(QDialog):
         self._set_combo_by_data(self.music_mode_combo, c["musicPlayerMode"], 0)
         self.music_pref_edit.setText(c["musicPreferredPlayer"])
         self._set_combo_by_data(self.music_vis_combo, c["musicVisibility"], 0)
+        self._set_combo_by_data(self.music_style_combo, c.get("musicLayoutStyle", "card"), 0)
+        self._set_combo_by_data(self.music_size_combo, c.get("musicSizePreset", "normal"), 1)
+        self._set_combo_by_data(self.music_pos_combo, c.get("musicPosition", "below_clock"), 0)
+        self._set_combo_by_data(self.music_art_shape_combo, c.get("musicArtShape", "rounded"), 0)
+        self.music_max_w_spin.setValue(int(c.get("musicMaxWidth", 340)))
+        self.music_op_slider.setValue(int(round(float(c.get("musicBgOpacity", 0.56)) * 100)))
+        self.music_rad_spin.setValue(int(c.get("musicCornerRadius", 14)))
+        self.music_card_color_row.set_value(c.get("musicCardColor", ""))
+        self.music_accent_color_row.set_value(c.get("musicAccentColor", ""))
         self.music_art_chk.setChecked(bool(c["musicShowAlbumArt"]))
+        self.music_artist_chk.setChecked(bool(c.get("musicShowArtist", True)))
+        self.music_album_chk.setChecked(bool(c.get("musicShowAlbum", False)))
+        self.music_badge_chk.setChecked(bool(c.get("musicShowPlayerBadge", False)))
+        self.music_controls_chk.setChecked(bool(c.get("musicShowControls", True)))
+        self.music_progress_chk.setChecked(bool(c.get("musicShowProgressBar", True)))
 
     def collect_config(self) -> dict[str, Any]:
         out = dict(self._cfg)
@@ -716,7 +794,21 @@ class ConfigDialog(QDialog):
                 "musicPlayerMode": self.music_mode_combo.currentData(),
                 "musicPreferredPlayer": self.music_pref_edit.text().strip(),
                 "musicVisibility": self.music_vis_combo.currentData(),
+                "musicLayoutStyle": self.music_style_combo.currentData(),
+                "musicSizePreset": self.music_size_combo.currentData(),
+                "musicPosition": self.music_pos_combo.currentData(),
+                "musicArtShape": self.music_art_shape_combo.currentData(),
+                "musicMaxWidth": self.music_max_w_spin.value(),
+                "musicBgOpacity": self.music_op_slider.value() / 100.0,
+                "musicCornerRadius": self.music_rad_spin.value(),
+                "musicCardColor": self.music_card_color_row.value(),
+                "musicAccentColor": self.music_accent_color_row.value(),
                 "musicShowAlbumArt": self.music_art_chk.isChecked(),
+                "musicShowArtist": self.music_artist_chk.isChecked(),
+                "musicShowAlbum": self.music_album_chk.isChecked(),
+                "musicShowPlayerBadge": self.music_badge_chk.isChecked(),
+                "musicShowControls": self.music_controls_chk.isChecked(),
+                "musicShowProgressBar": self.music_progress_chk.isChecked(),
             }
         )
         return out

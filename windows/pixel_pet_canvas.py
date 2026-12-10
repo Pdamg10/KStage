@@ -9,8 +9,16 @@ from PyQt6.QtWidgets import QWidget
 from pets_loader import get_pet_by_id
 
 
+def _hex_lum(color: QColor) -> float:
+    return 0.299 * color.redF() + 0.587 * color.greenF() + 0.114 * color.blueF()
+
+
 def _is_dark(color: QColor) -> bool:
-    return (0.299 * color.redF() + 0.587 * color.greenF() + 0.114 * color.blueF()) < 0.42
+    return _hex_lum(color) < 0.42
+
+
+def _has_contrast(a: QColor, b: QColor) -> bool:
+    return abs(_hex_lum(a) - _hex_lum(b)) >= 0.22
 
 
 def draw_pixel_pet(
@@ -22,6 +30,7 @@ def draw_pixel_pet(
     facing_right: bool = True,
     walk_step: int = 0,
     accent_hex: str = "#c4b5fd",
+    wearing_headphones: bool = False,
 ) -> None:
     """Render any 16x16 pet on a strict 18x18 1:1 pixel grid (zero mixels, zero ghost eyes)."""
     pet = get_pet_by_id(species_id)
@@ -57,15 +66,26 @@ def draw_pixel_pet(
     def draw_sprite_px(sx: int, sy: int, col: QColor | None) -> None:
         draw_canvas_px(sx + pad_x, sy + pad_y, col)
 
+    eyes: list[list[int]] = pet.get("eyes", [])
+
+    def cell_char_at(sx: int, sy: int) -> str:
+        if 0 <= sy < 16 and 0 <= sx < 16 and sy < len(grid) and sx < len(grid[sy]):
+            return grid[sy][sx]
+        return "."
+
+    def is_eye_socket_pixel(sx: int, sy: int) -> bool:
+        for ex, ey in eyes:
+            if abs(sx - ex) <= 1 and abs(sy - ey) <= 1:
+                return True
+        return False
+
     def eye_bg_at(sx: int, sy: int) -> QColor:
         for dx, dy in ((-1, 0), (1, 0), (0, -1), (0, 1), (-1, -1), (1, -1)):
-            nx, ny = sx + dx, sy + dy
-            if 0 <= ny < 16 and 0 <= nx < 16:
-                ch = grid[ny][nx] if nx < len(grid[ny]) else "."
-                if ch not in (".", "e", "o"):
-                    c = resolve_col(ch)
-                    if c is not None:
-                        return c
+            ch = cell_char_at(sx + dx, sy + dy)
+            if ch not in (".", "e", "o"):
+                c = resolve_col(ch)
+                if c is not None:
+                    return c
         return resolve_col("1") or QColor("#f8fafc")
 
     expr = expression or "idle"
@@ -73,7 +93,7 @@ def draw_pixel_pet(
     base_eye_col = resolve_col("e") or outline_col
     replace_eyes = (expr != "idle") or is_blinking
 
-    # 1. Base 16x16 body (clearing all 'e' cells when expressing -> zero ghost eyes)
+    # 1. Base 16x16 body (clearing only eye-socket 'e' cells -> preserves Creeper mouth!)
     for y in range(16):
         row = grid[y] if y < len(grid) else ""
         for x in range(min(16, len(row))):
@@ -83,12 +103,10 @@ def draw_pixel_pet(
             col = resolve_col(ch)
             if col is None:
                 continue
-            if ch == "e" and replace_eyes:
+            if ch == "e" and replace_eyes and is_eye_socket_pixel(x, y):
                 col = eye_bg_at(x, y)
             draw_y = (y - 1) if (walk_step == 1 and y >= 14 and x < 8) else y
             draw_sprite_px(x, draw_y, col)
-
-    eyes: list[list[int]] = pet.get("eyes", [])
 
     def stroke_for_bg(bg: QColor) -> QColor:
         if _is_dark(bg):
@@ -99,18 +117,28 @@ def draw_pixel_pet(
         draw_sprite_px(ex, ey, sc)
         outer_x = ex - 1 if is_left else ex + 1
         inner_x = ex + 1 if is_left else ex - 1
-        row = grid[ey] if 0 <= ey < 16 else ""
-        outer_ch = row[outer_x] if 0 <= outer_x < len(row) else "."
-        inner_ch = row[inner_x] if 0 <= inner_x < len(row) else "."
+        outer_ch = cell_char_at(outer_x, ey)
+        inner_ch = cell_char_at(inner_x, ey)
         if outer_ch not in (".", "o", "e"):
             draw_sprite_px(outer_x, ey, sc)
         elif inner_ch not in (".", "o", "e"):
             draw_sprite_px(inner_x, ey, sc)
 
-    # 2. Pure 1:1 Eyes
+    def can_draw_accent_px(sx: int, sy: int, draw_col: QColor) -> bool:
+        ch = cell_char_at(sx, sy)
+        if ch in (".", "o"):
+            return False
+        if ch == "e":
+            return True
+        existing = resolve_col(ch)
+        return _has_contrast(draw_col, existing) if existing is not None else False
+
+    # 2. Pure 1:1 Eyes (high contrast across ALL 44 characters!)
     for i, (ex, ey) in enumerate(eyes):
         is_left = i == 0
+        outer_x = ex - 1 if is_left else ex + 1
         bg = eye_bg_at(ex, ey)
+        dark_bg = _is_dark(bg)
         sc = stroke_for_bg(bg)
 
         if is_blinking and expr in ("idle", "curious"):
@@ -120,47 +148,66 @@ def draw_pixel_pet(
         elif expr in ("sleepy", "low_battery"):
             draw_closed_eyelid(ex, ey, is_left, sc)
         elif expr in ("happy", "music"):
-            draw_sprite_px(ex, max(0, ey - 1), sc)
+            if ey > 0 and can_draw_accent_px(ex, ey - 1, sc) and can_draw_accent_px(outer_x, ey, sc):
+                draw_sprite_px(ex, ey - 1, sc)
+                draw_sprite_px(outer_x, ey, sc)
+            else:
+                draw_closed_eyelid(ex, ey, is_left, sc)
         elif expr == "love":
-            draw_sprite_px(ex, ey, QColor("#fb7185"))
-            draw_sprite_px(ex, max(0, ey - 1), QColor("#f43f5e"))
+            draw_sprite_px(ex, ey, QColor("#fb7185" if dark_bg else "#e11d48"))
+            if ey > 0 and can_draw_accent_px(ex, ey - 1, QColor("#fb7185")):
+                draw_sprite_px(ex, ey - 1, QColor("#fb7185"))
         elif expr == "wink":
             if is_left:
-                draw_sprite_px(ex, ey, base_eye_col)
+                draw_sprite_px(ex, ey, base_eye_col if _has_contrast(base_eye_col, bg) else sc)
             else:
                 draw_closed_eyelid(ex, ey, is_left, sc)
         elif expr == "cheeky":
             if is_left:
                 draw_closed_eyelid(ex, ey, is_left, sc)
             else:
-                draw_sprite_px(ex, ey, base_eye_col)
+                draw_sprite_px(ex, ey, base_eye_col if _has_contrast(base_eye_col, bg) else sc)
         elif expr in ("shy", "tickled"):
-            draw_sprite_px(ex + 1 if is_left else ex - 1, ey, sc)
+            draw_closed_eyelid(ex, ey, is_left, sc)
         elif expr in ("spin", "excited"):
-            draw_sprite_px(ex, ey, QColor("#fde047"))
+            amber = QColor("#d97706")
+            star_col = QColor("#fde047") if dark_bg else (amber if _has_contrast(amber, bg) else sc)
+            draw_sprite_px(ex, ey, star_col)
+            top_col = QColor("#fef08a" if dark_bg else "#f59e0b")
+            if ey > 0 and can_draw_accent_px(ex, ey - 1, top_col):
+                draw_sprite_px(ex, ey - 1, top_col)
         elif expr in ("surprised", "lifted", "falling"):
-            draw_sprite_px(ex, max(0, ey - 1), QColor("#ffffff"))
-            draw_sprite_px(ex, ey, outline_col)
+            if dark_bg:
+                draw_sprite_px(ex, ey, QColor("#ffffff"))
+                if ey > 0 and can_draw_accent_px(ex, ey - 1, QColor("#e2e8f0")):
+                    draw_sprite_px(ex, ey - 1, QColor("#e2e8f0"))
+            else:
+                draw_sprite_px(ex, ey, sc)
+                if ey > 0 and can_draw_accent_px(ex, ey - 1, sc):
+                    draw_sprite_px(ex, ey - 1, sc)
         elif expr == "grumpy":
             draw_sprite_px(ex, ey, sc)
-            draw_sprite_px(ex + 1 if is_left else ex - 1, max(0, ey - 1), sc)
+            if ey > 0 and can_draw_accent_px(outer_x, ey - 1, sc):
+                draw_sprite_px(outer_x, ey - 1, sc)
         elif expr == "proud":
-            draw_sprite_px(ex, ey, sc)
-            side_x = ex - 1 if is_left else ex + 1
-            side_ch = grid[ey][side_x] if (0 <= side_x < 16 and side_x < len(grid[ey])) else "."
-            if side_ch not in (".", "o"):
-                draw_sprite_px(side_x, ey, bg)
+            draw_closed_eyelid(ex, ey, is_left, sc)
         elif expr == "curious":
-            draw_sprite_px(ex, ey, base_eye_col)
-            if is_left:
-                draw_sprite_px(ex, max(0, ey - 2), sc)
+            draw_sprite_px(ex, ey, base_eye_col if _has_contrast(base_eye_col, bg) else sc)
+            if is_left and ey >= 2 and can_draw_accent_px(ex, ey - 2, sc):
+                draw_sprite_px(ex, ey - 2, sc)
         elif expr in ("dizzy", "landed"):
-            draw_sprite_px(ex, max(0, ey - 1) if is_left else ey, sc)
+            left_y = (ey - 1) if (is_left and ey > 0 and can_draw_accent_px(ex, ey - 1, sc)) else ey
+            draw_sprite_px(ex, left_y, sc)
+            if not is_left and can_draw_accent_px(outer_x, ey, sc):
+                draw_sprite_px(outer_x, ey, sc)
         elif expr == "hot":
-            draw_sprite_px(ex, ey, sc)
+            draw_closed_eyelid(ex, ey, is_left, sc)
         elif expr == "heavy":
-            draw_sprite_px(ex, ey, QColor("#fde047"))
-            draw_sprite_px(ex, max(0, ey - 1), sc)
+            amber = QColor("#d97706")
+            glow_col = QColor("#fde047") if dark_bg else (amber if _has_contrast(amber, bg) else sc)
+            draw_sprite_px(ex, ey, glow_col)
+            if ey > 0 and can_draw_accent_px(ex, ey - 1, sc):
+                draw_sprite_px(ex, ey - 1, sc)
 
     # 3. Mouth / Tongue / Sunglasses
     if len(eyes) >= 2:
@@ -171,8 +218,9 @@ def draw_pixel_pet(
         mouth_y = min(14, eye_y + 1)
 
         if expr == "cool":
+            frame_col = QColor("#334155" if _is_dark(eye_bg_at(left_x, eye_y)) else "#0f172a")
             for x in range(max(1, left_x - 1), min(14, right_x + 1) + 1):
-                draw_sprite_px(x, eye_y, QColor("#0f172a"))
+                draw_sprite_px(x, eye_y, frame_col)
             draw_sprite_px(left_x, eye_y, QColor("#e2e8f0"))
             draw_sprite_px(right_x, eye_y, QColor("#e2e8f0"))
         elif expr == "cheeky":
@@ -230,8 +278,8 @@ def draw_pixel_pet(
         for cx, cy in ((14, 1), (15, 1), (16, 1), (15, 2), (14, 3), (15, 3), (16, 3)):
             draw_canvas_px(cx, cy, accent_col)
 
-    # 6. Pure 1:1 Pixel Headphones when grooving to music
-    if expr == "music":
+    # 6. Pure 1:1 Pixel Headphones whenever music is playing (persists across ALL expressions!)
+    if wearing_headphones or expr == "music":
         for hx in range(5, 13):
             draw_canvas_px(hx, 3, accent_col)
         draw_canvas_px(4, 4, accent_col)
@@ -249,6 +297,7 @@ def draw_vector_kumo(
     is_lifted: bool = False,
     facing_right: bool = True,
     accent_hex: str = "#c4b5fd",
+    wearing_headphones: bool = False,
 ) -> None:
     """Draw the built-in smooth vector cloud spirit Kumo."""
     painter.save()
@@ -268,8 +317,8 @@ def draw_vector_kumo(
     outline = QColor(accent.red(), accent.green(), accent.blue(), 145)
     eye_col = QColor("#1e1b2e")
 
-    # Headphones band in music mode
-    if expression == "music":
+    # Headphones band in music mode (persists across expressions while music plays)
+    if wearing_headphones or expression == "music":
         painter.setPen(QPen(accent, max(2.5, 4.0 * u)))
         painter.setBrush(Qt.BrushStyle.NoBrush)
         painter.drawRoundedRect(QRectF(ox + 16 * u, oy + 12 * u, 68 * u, 46 * u), 32 * u, 32 * u)
@@ -288,7 +337,7 @@ def draw_vector_kumo(
     painter.drawRoundedRect(QRectF(ox + 17 * u, oy + 26 * u, 66 * u, 54 * u), 26 * u, 26 * u)
 
     # Headphone earcups
-    if expression == "music":
+    if wearing_headphones or expression == "music":
         painter.setBrush(accent)
         painter.drawRoundedRect(QRectF(ox + 9 * u, oy + 41 * u, 11 * u, 19 * u), 5 * u, 5 * u)
         painter.drawRoundedRect(QRectF(ox + 80 * u, oy + 41 * u, 11 * u, 19 * u), 5 * u, 5 * u)

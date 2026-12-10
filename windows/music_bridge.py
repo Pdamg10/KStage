@@ -29,7 +29,10 @@ class MusicBridge(QObject):
         self.is_paused: bool = False
         self.track: str = ""
         self.artist: str = ""
+        self.album: str = ""
         self.identity: str = ""
+        self.progress_ratio: float = 0.0
+        self.has_timeline: bool = False
         self.cover_pixmap: QPixmap | None = None
 
         self._smtc_available = False
@@ -67,7 +70,10 @@ class MusicBridge(QObject):
         self.is_paused = False
         self.track = ""
         self.artist = ""
+        self.album = ""
         self.identity = ""
+        self.progress_ratio = 0.0
+        self.has_timeline = False
         self.cover_pixmap = None
         if changed:
             self.changed.emit()
@@ -83,13 +89,19 @@ class MusicBridge(QObject):
             self._apply_state(state)
 
     def _apply_state(self, state: dict[str, Any]) -> None:
-        prev = (self.has_player, self.is_playing, self.is_paused, self.track, self.artist, self.identity)
+        prev = (
+            self.has_player, self.is_playing, self.is_paused, self.track,
+            self.artist, self.album, self.identity, round(self.progress_ratio, 3), self.has_timeline,
+        )
         self.has_player = bool(state.get("has_player", False))
         self.is_playing = bool(state.get("is_playing", False))
         self.is_paused = bool(state.get("is_paused", False))
         self.track = str(state.get("track", ""))
         self.artist = str(state.get("artist", ""))
+        self.album = str(state.get("album", ""))
         self.identity = str(state.get("identity", ""))
+        self.progress_ratio = float(state.get("progress_ratio", 0.0))
+        self.has_timeline = bool(state.get("has_timeline", False))
 
         thumb_bytes = state.get("thumb_bytes")
         thumb_key = f"{self.track}|{self.artist}|{len(thumb_bytes) if thumb_bytes else 0}"
@@ -106,7 +118,10 @@ class MusicBridge(QObject):
             self.changed.emit()
             return
 
-        now = (self.has_player, self.is_playing, self.is_paused, self.track, self.artist, self.identity)
+        now = (
+            self.has_player, self.is_playing, self.is_paused, self.track,
+            self.artist, self.album, self.identity, round(self.progress_ratio, 3), self.has_timeline,
+        )
         if now != prev:
             self.changed.emit()
 
@@ -154,7 +169,23 @@ class MusicBridge(QObject):
         props = await session.try_get_media_properties_async()
         track = (props.title or "").strip() if props else ""
         artist = (props.artist or "").strip() if props else ""
+        album = (getattr(props, "album_title", "") or "").strip() if props else ""
         identity = (session.source_app_user_model_id or "Música").split("!")[0]
+
+        progress_ratio = 0.0
+        has_timeline = False
+        try:
+            tl = session.get_timeline_properties()
+            if tl is not None:
+                end_td = tl.end_time
+                pos_td = tl.position
+                end_s = end_td.total_seconds() if hasattr(end_td, "total_seconds") else float(getattr(end_td, "duration", 0)) / 10_000_000.0
+                pos_s = pos_td.total_seconds() if hasattr(pos_td, "total_seconds") else float(getattr(pos_td, "duration", 0)) / 10_000_000.0
+                if end_s > 0.5:
+                    has_timeline = True
+                    progress_ratio = max(0.0, min(1.0, pos_s / end_s))
+        except Exception:
+            pass
 
         thumb_bytes = b""
         if props and props.thumbnail:
@@ -176,7 +207,10 @@ class MusicBridge(QObject):
             "is_paused": is_paused,
             "track": track,
             "artist": artist,
+            "album": album,
             "identity": identity,
+            "progress_ratio": progress_ratio,
+            "has_timeline": has_timeline,
             "thumb_bytes": thumb_bytes,
         }
 
