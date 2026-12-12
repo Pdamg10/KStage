@@ -56,6 +56,14 @@ QUICK_SWATCHES = [
 ]
 
 
+class _FocusLineEdit(QLineEdit):
+    focused_in = pyqtSignal()
+
+    def focusInEvent(self, event) -> None:
+        self.focused_in.emit()
+        super().focusInEvent(event)
+
+
 class _ColorRow(QWidget):
     changed = pyqtSignal()
     focused = pyqtSignal(str)
@@ -73,11 +81,11 @@ class _ColorRow(QWidget):
         self.swatch.setCursor(Qt.CursorShape.PointingHandCursor)
         self.swatch.clicked.connect(self._pick_color)
 
-        self.edit = QLineEdit(self)
+        self.edit = _FocusLineEdit(self)
         self.edit.setPlaceholderText(placeholder)
         self.edit.setFixedWidth(120)
         self.edit.textChanged.connect(self._on_text)
-        self.edit.selectionChanged.connect(lambda: self.focused.emit(self.key))
+        self.edit.focused_in.connect(lambda: self.focused.emit(self.key))
 
         self.pick_btn = QPushButton("Elegir", self)
         self.pick_btn.clicked.connect(self._pick_color)
@@ -278,19 +286,19 @@ class ConfigDialog(QDialog):
             )
             pal_grid.addWidget(btn, idx // 3, idx % 3)
 
-        # 16 Quick swatches
+        # 16 Quick swatches in a clean 2x8 grid (never overflows on 125%/150% Windows DPI!)
         sw_box = QWidget()
-        sw_row = QHBoxLayout(sw_box)
-        sw_row.setContentsMargins(0, 0, 0, 0)
-        sw_row.setSpacing(4)
-        for hx in QUICK_SWATCHES:
+        sw_grid = QGridLayout(sw_box)
+        sw_grid.setContentsMargins(0, 0, 0, 0)
+        sw_grid.setSpacing(4)
+        for idx, hx in enumerate(QUICK_SWATCHES):
             sb = QPushButton("")
-            sb.setFixedSize(20, 20)
+            sb.setFixedSize(22, 22)
             sb.setCursor(Qt.CursorShape.PointingHandCursor)
             sb.setStyleSheet(f"background-color: {hx}; border: 1px solid #64748b; border-radius: 4px;")
             sb.clicked.connect(lambda _=False, col=hx: self._apply_quick_swatch(col))
-            sw_row.addWidget(sb)
-        sw_row.addStretch(1)
+            sw_grid.addWidget(sb, idx // 8, idx % 8)
+        sw_grid.setColumnStretch(8, 1)
 
         self.color_rows: dict[str, _ColorRow] = {
             "text": _ColorRow("text", "#f8fafc", "#f8fafc", allow_reset=False),
@@ -442,7 +450,7 @@ class ConfigDialog(QDialog):
         self.pet_on_top_chk = QCheckBox("Mantener mascota siempre visible encima de las ventanas")
         self.pet_wander_chk = QCheckBox("Pasear sola por la zona y hacer expresiones aleatorias")
         self.pet_health_chk = QCheckBox("Reaccionar a la salud del equipo (calor, batería, carga)")
-        self.pet_music_chk = QCheckBox("Bailar con audífonos y notas flotantes cuando suena música")
+        self.pet_music_chk = QCheckBox("Bailar con música y ver tablet con videos")
         self.pet_bubbles_chk = QCheckBox("Mostrar burbujitas discretas de reacción")
 
         # Media controls
@@ -475,6 +483,12 @@ class ConfigDialog(QDialog):
         self.media_pause_bat_chk = QCheckBox("Pausar automáticamente GIFs y videos al usar batería")
         self.media_muted_chk = QCheckBox("Silenciar videos por defecto")
 
+        self._stage_form = form
+        self._pet_file_box = pet_file_box
+        self._prev_box = prev_box
+        self._media_file_box = media_file_box
+        self._media_dir_box = media_dir_box
+
         form.addRow("Modo del escenario:", self.stage_mode_combo)
         form.addRow("Nombre mascota:", self.pet_name_edit)
         form.addRow("Categoría:", self.pet_cat_combo)
@@ -495,7 +509,36 @@ class ConfigDialog(QDialog):
         form.addRow("Energía Media:", self.media_pause_bat_chk)
         form.addRow("Audio Video:", self.media_muted_chk)
 
+        self.stage_mode_combo.currentIndexChanged.connect(self._sync_stage_visibility)
+        self.pet_avatar_combo.currentIndexChanged.connect(self._sync_stage_visibility)
+        self.pet_free_roam_chk.toggled.connect(self._sync_stage_visibility)
+        self.media_src_combo.currentIndexChanged.connect(self._sync_stage_visibility)
+
         self.tabs.addTab(self._wrap_scroll(w), "Escenario y Media")
+
+    def _sync_stage_visibility(self) -> None:
+        if not hasattr(self, "_stage_form"):
+            return
+        mode = self.stage_mode_combo.currentData() or "none"
+        is_pet = mode == "pet"
+        is_media = mode == "media"
+        is_custom_pet = is_pet and (self.pet_avatar_combo.currentData() == "custom")
+        is_free_roam = is_pet and self.pet_free_roam_chk.isChecked()
+        is_folder_media = is_media and (self.media_src_combo.currentData() == "folder")
+
+        for w in (
+            self.pet_name_edit, self.pet_cat_combo, self.pet_avatar_combo,
+            self._prev_box, self.pet_size_spin, self.pet_free_roam_chk,
+            self.pet_wander_chk, self.pet_health_chk, self.pet_music_chk, self.pet_bubbles_chk,
+        ):
+            self._stage_form.setRowVisible(w, is_pet)
+        self._stage_form.setRowVisible(self._pet_file_box, is_custom_pet)
+        self._stage_form.setRowVisible(self.pet_on_top_chk, is_free_roam)
+
+        for w in (self.media_src_combo, self.media_fit_combo, self.media_pause_bat_chk, self.media_muted_chk):
+            self._stage_form.setRowVisible(w, is_media)
+        self._stage_form.setRowVisible(self._media_file_box, is_media and not is_folder_media)
+        self._stage_form.setRowVisible(self._media_dir_box, is_folder_media)
 
     def _refresh_pet_options(self) -> None:
         cat = self.pet_cat_combo.currentData() or "all"
@@ -729,6 +772,7 @@ class ConfigDialog(QDialog):
         self.music_badge_chk.setChecked(bool(c.get("musicShowPlayerBadge", False)))
         self.music_controls_chk.setChecked(bool(c.get("musicShowControls", True)))
         self.music_progress_chk.setChecked(bool(c.get("musicShowProgressBar", True)))
+        self._sync_stage_visibility()
 
     def collect_config(self) -> dict[str, Any]:
         out = dict(self._cfg)

@@ -13,7 +13,7 @@ pyinstaller ^
   --onefile ^
   --windowed ^
   --name KStage-Windows ^
-  --add-data "..\contents\ui\stages\pixelPets.js;." ^
+  --add-data "pets_catalog.json;." ^
   --hidden-import winrt.windows.media.control ^
   --hidden-import winrt.windows.storage.streams ^
   main.py

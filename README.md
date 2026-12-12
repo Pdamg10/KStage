@@ -59,7 +59,7 @@ Diseñado bajo el principio **`Idle = 0 FPS`**: solo el módulo activo vive en m
 
 ### Opción 2 — Desde un archivo `.plasmoid` descargado
 ```bash
-kpackagetool6 -t Plasma/Applet -i org.pham.widget-v0.9.2.plasmoid
+kpackagetool6 -t Plasma/Applet -i org.pham.widget-v0.9.3.plasmoid
 ```
 *(Si ya tenías una versión anterior, usa `-u` en lugar de `-i`.)*
 
@@ -110,9 +110,17 @@ Esto valida todos los archivos QML con `qmllint` y genera un paquete limpio en `
 
 ---
 
+## Estructura aislada (Linux vs. Windows)
+
+Para evitar colisiones y asegurar que modificar una plataforma nunca rompa la otra, ambas ediciones están **100% desacopladas**:
+- **KDE Plasma 6 (Linux):** `metadata.json`, `contents/`, `install.sh` y `scripts/build-plasmoid.sh`.
+- **Windows 10/11 (PyQt6):** completamente autocontenido dentro de [`windows/`](windows/) con su propio catálogo independiente [`windows/pets_catalog.json`](windows/pets_catalog.json), [`windows/build.bat`](windows/build.bat) y workflow [`.github/workflows/build-windows.yml`](.github/workflows/build-windows.yml) (cero dependencias cruzadas hacia `contents/`).
+
+---
+
 ## Contribuir nuevos personajes Pixel-Art
 
-El catálogo en [`contents/ui/stages/pixelPets.js`](contents/ui/stages/pixelPets.js) es 100% declarativo. Para añadir un personaje nuevo, agrega un objeto a `PET_CATALOG` con:
+El catálogo de KDE Plasma 6 vive en [`contents/ui/stages/pixelPets.js`](contents/ui/stages/pixelPets.js) y el catálogo independiente de Windows vive en [`windows/pets_catalog.json`](windows/pets_catalog.json). Para añadir un personaje nuevo, agrega un objeto con:
 - `id` único, `name`, `category` (`"Animales"`, `"Anime"`, `"Gaming"`, `"Fantasía"` o `"Cine y Series"`).
 - `palette`: mapa de caracteres a colores hex (`"ACCENT"` hereda el color de acento del widget).
 - `eyes`: coordenadas `[x, y]` exactas sobre los píxeles `'e'` del sprite.

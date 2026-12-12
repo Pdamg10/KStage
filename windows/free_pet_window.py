@@ -1,8 +1,12 @@
-"""Independent full-screen free-roaming transparent overlay window for KStage Windows."""
+"""Independent full-screen free-roaming transparent overlay window for KStage Windows.
+
+Features safe per-monitor availableGeometry clamping (prevents falling into invisible dead space
+on multi-monitor setups with mismatched heights) and non-focus-stealing overlay flags.
+"""
 
 from __future__ import annotations
 
-from PyQt6.QtCore import QRect, Qt, pyqtSignal
+from PyQt6.QtCore import QPoint, QRect, Qt, pyqtSignal
 from PyQt6.QtWidgets import QApplication, QMenu, QVBoxLayout, QWidget
 
 from pet_stage import PetStageWidget
@@ -19,20 +23,32 @@ class FreePetWindow(QWidget):
         self._pad_x = 56
         self._pad_top = 64
         self._pad_bottom = 12
+        self._current_screen_rect: QRect | None = None
 
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+        self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, True)
         self._apply_flags(initial=True)
 
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
         self.pet = PetStageWidget(self, free_mode=True)
         self.pet.world_pos_changed.connect(self._sync_window_position)
+        self.pet.drag_screen_check.connect(self._on_drag_screen_check)
         lay.addWidget(self.pet)
+
+        app = QApplication.instance()
+        if isinstance(app, QApplication):
+            app.screenAdded.connect(lambda _s: self._update_screen_bounds())
+            app.screenRemoved.connect(lambda _s: self._update_screen_bounds())
 
         self._update_screen_bounds()
 
     def _apply_flags(self, initial: bool = False) -> None:
-        flags = Qt.WindowType.FramelessWindowHint | Qt.WindowType.Tool
+        flags = (
+            Qt.WindowType.FramelessWindowHint
+            | Qt.WindowType.Tool
+            | Qt.WindowType.WindowDoesNotAcceptFocus
+        )
         if self._always_on_top:
             flags |= Qt.WindowType.WindowStaysOnTopHint
         else:
@@ -41,24 +57,42 @@ class FreePetWindow(QWidget):
         if not initial:
             self.show()
 
-    def _desktop_rect(self) -> QRect:
+    def _active_monitor_rect(self, gx: int | None = None, gy: int | None = None) -> QRect:
+        if gx is not None and gy is not None:
+            sc = QApplication.screenAt(QPoint(gx, gy))
+            if sc is not None:
+                return sc.availableGeometry()
+        if self._current_screen_rect is not None:
+            cx = self._current_screen_rect.center().x()
+            cy = self._current_screen_rect.center().y()
+            sc = QApplication.screenAt(QPoint(cx, cy))
+            if sc is not None:
+                return sc.availableGeometry()
+        prim = QApplication.primaryScreen()
+        if prim is not None:
+            return prim.availableGeometry()
         screens = QApplication.screens()
-        if not screens:
-            return QRect(0, 0, 1280, 720)
-        if len(screens) == 1:
+        if screens:
             return screens[0].availableGeometry()
-        # Combine available geometries across monitors so the pet can be dragged freely across screens
-        combined = QRect(screens[0].availableGeometry())
-        for sc in screens[1:]:
-            combined = combined.united(sc.availableGeometry())
-        return combined
+        return QRect(0, 0, 1280, 720)
+
+    def _on_drag_screen_check(self, gx: int, gy: int) -> None:
+        sc = QApplication.screenAt(QPoint(gx, gy))
+        if sc is None:
+            return
+        new_rect = sc.availableGeometry()
+        if self._current_screen_rect != new_rect:
+            self._current_screen_rect = QRect(new_rect)
+            self.pet.world_rect = QRect(new_rect)
 
     def _update_screen_bounds(self) -> None:
         sz = int(self.pet.effective_pet_size)
         w = sz + self._pad_x * 2
         h = sz + self._pad_top + self._pad_bottom
         self.setFixedSize(w, h)
-        self.pet.set_world_rect(self._desktop_rect())
+        rect = self._active_monitor_rect()
+        self._current_screen_rect = QRect(rect)
+        self.pet.set_world_rect(rect)
         self._sync_window_position(self.pet.pet_x, self.pet.pet_y)
 
     def _sync_window_position(self, pet_x: float, pet_y: float) -> None:
@@ -78,8 +112,14 @@ class FreePetWindow(QWidget):
         self.pet.apply_config(cfg, text_hex, accent_hex)
         self._update_screen_bounds()
 
-    def set_live_signals(self, health_mood: str, health_temp_c: int, music_playing: bool) -> None:
-        self.pet.set_live_signals(health_mood, health_temp_c, music_playing)
+    def set_live_signals(
+        self,
+        health_mood: str,
+        health_temp_c: int,
+        music_playing: bool,
+        video_playing: bool = False,
+    ) -> None:
+        self.pet.set_live_signals(health_mood, health_temp_c, music_playing, video_playing)
 
     def contextMenuEvent(self, event) -> None:
         menu = QMenu(self)

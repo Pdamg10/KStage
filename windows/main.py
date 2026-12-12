@@ -11,8 +11,8 @@ import datetime
 import sys
 from typing import Any
 
-from PyQt6.QtCore import QPoint, QRectF, Qt, QTimer
-from PyQt6.QtGui import QAction, QColor, QFont, QIcon, QPainter, QPainterPath, QPen, QPixmap
+from PyQt6.QtCore import QPoint, QRect, QRectF, Qt, QTimer
+from PyQt6.QtGui import QAction, QColor, QFont, QFontMetrics, QIcon, QPainter, QPainterPath, QPen, QPixmap
 from PyQt6.QtWidgets import (
     QApplication,
     QGraphicsDropShadowEffect,
@@ -22,6 +22,7 @@ from PyQt6.QtWidgets import (
     QProgressBar,
     QPushButton,
     QSizeGrip,
+    QSizePolicy,
     QSystemTrayIcon,
     QVBoxLayout,
     QWidget,
@@ -110,6 +111,7 @@ class KStageWindow(QWidget):
         self._settings_dialog: ConfigDialog | None = None
 
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+        self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, True)
         self.setMinimumSize(260, 180)
         self.setMouseTracking(True)
         self._apply_window_flags(initial=True)
@@ -122,10 +124,10 @@ class KStageWindow(QWidget):
 
         # Layout
         self._root_layout = QVBoxLayout(self)
-        self._root_layout.setContentsMargins(14, 10, 14, 12)
+        self._root_layout.setContentsMargins(14, 14, 14, 12)
         self._root_layout.setSpacing(6)
 
-        # Quick-switcher bar (hover-only)
+        # Floating hover-only quick-switcher overlay (NOT in _root_layout -> ZERO layout shift / hover flicker!)
         self._quick_bar = QWidget(self)
         self._quick_bar.setVisible(False)
         qb_row = QHBoxLayout(self._quick_bar)
@@ -147,12 +149,17 @@ class KStageWindow(QWidget):
         self._qb_cfg_btn = cfg_mini
         qb_row.addWidget(cfg_mini)
         qb_row.addStretch(1)
-        self._root_layout.addWidget(self._quick_bar, 0)
+
+        # Top vertical spacer (used when clockPosition is "center" or "bottom" without embedded stage)
+        self._top_spacer = QWidget(self)
+        self._top_spacer.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        self._top_spacer.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Expanding)
+        self._root_layout.addWidget(self._top_spacer, 0)
 
         # Top stage slot (used when clockPosition == "bottom")
         self._top_slot = QVBoxLayout()
         self._top_slot.setContentsMargins(0, 0, 0, 0)
-        self._root_layout.addLayout(self._top_slot)
+        self._root_layout.addLayout(self._top_slot, 0)
 
         # Music bar slot: above clock
         self._music_slot_above = QVBoxLayout()
@@ -212,7 +219,9 @@ class KStageWindow(QWidget):
         mb_text_col.setContentsMargins(0, 0, 0, 0)
         mb_text_col.setSpacing(1)
         self._track_label = QLabel("", self._music_bar)
+        self._track_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         self._artist_label = QLabel("", self._music_bar)
+        self._artist_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         mb_text_col.addWidget(self._track_label)
         mb_text_col.addWidget(self._artist_label)
 
@@ -249,12 +258,18 @@ class KStageWindow(QWidget):
         # Bottom stage slot (default when clockPosition != "bottom")
         self._bottom_slot = QVBoxLayout()
         self._bottom_slot.setContentsMargins(0, 0, 0, 0)
-        self._root_layout.addLayout(self._bottom_slot, 1)
+        self._root_layout.addLayout(self._bottom_slot, 0)
 
         # Music bar slot: bottom of widget
         self._music_slot_bottom = QVBoxLayout()
         self._music_slot_bottom.setContentsMargins(0, 0, 0, 0)
-        self._root_layout.addLayout(self._music_slot_bottom)
+        self._root_layout.addLayout(self._music_slot_bottom, 0)
+
+        # Bottom vertical spacer (used when clockPosition is "top" or "center" without embedded stage)
+        self._bottom_spacer = QWidget(self)
+        self._bottom_spacer.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        self._bottom_spacer.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Expanding)
+        self._root_layout.addWidget(self._bottom_spacer, 0)
 
         # Subtle bottom-right resize grip (visible ONLY when hovered & unlocked)
         self._size_grip = QSizeGrip(self)
@@ -279,12 +294,27 @@ class KStageWindow(QWidget):
         self._rebuild_tray_menu()
         self._tray.show()
 
-        # Restore saved geometry & apply config
-        self.resize(int(self.cfg["winWidth"]), int(self.cfg["winHeight"]))
-        if int(self.cfg["winX"]) >= 0 and int(self.cfg["winY"]) >= 0:
-            self.move(int(self.cfg["winX"]), int(self.cfg["winY"]))
+        # Restore saved geometry safely (recover back onto primary screen if disconnected monitor left it off-screen!)
+        self.resize(max(260, int(self.cfg["winWidth"])), max(180, int(self.cfg["winHeight"])))
+        saved_x = int(self.cfg["winX"])
+        saved_y = int(self.cfg["winY"])
+        if saved_x >= 0 and saved_y >= 0:
+            self._restore_position_safely(saved_x, saved_y)
         self.apply_config(self.cfg, persist=False)
         QTimer.singleShot(900, lambda: self._trigger_health_peek(6000))
+
+    def _restore_position_safely(self, x: int, y: int) -> None:
+        win_rect = QRect(x, y, self.width(), self.height())
+        for sc in QApplication.screens():
+            if sc.availableGeometry().intersects(win_rect):
+                self.move(x, y)
+                return
+        prim = QApplication.primaryScreen()
+        if prim is not None:
+            avail = prim.availableGeometry()
+            cx = max(avail.left(), min(avail.right() - self.width(), avail.left() + 40))
+            cy = max(avail.top(), min(avail.bottom() - self.height(), avail.top() + 40))
+            self.move(cx, cy)
 
     def _apply_window_flags(self, initial: bool = False) -> None:
         flags = Qt.WindowType.FramelessWindowHint | Qt.WindowType.Tool
@@ -515,9 +545,15 @@ class KStageWindow(QWidget):
     def _on_health_updated(self) -> None:
         self._refresh_health_ui()
         if self._free_pet_window is not None:
-            self._free_pet_window.set_live_signals(self.health.mood_state, self.health.cpu_temp_c, self.music.is_playing)
+            self._free_pet_window.set_live_signals(
+                self.health.mood_state, self.health.cpu_temp_c,
+                self.music.is_music_playing, self.music.is_video_playing,
+            )
         if isinstance(self._stage_widget, PetStageWidget):
-            self._stage_widget.set_live_signals(self.health.mood_state, self.health.cpu_temp_c, self.music.is_playing)
+            self._stage_widget.set_live_signals(
+                self.health.mood_state, self.health.cpu_temp_c,
+                self.music.is_music_playing, self.music.is_video_playing,
+            )
         elif isinstance(self._stage_widget, MediaStageWidget):
             self._stage_widget.set_on_battery(self.health.on_battery)
 
@@ -558,9 +594,15 @@ class KStageWindow(QWidget):
     def _on_music_updated(self) -> None:
         self._refresh_music_ui()
         if self._free_pet_window is not None:
-            self._free_pet_window.set_live_signals(self.health.mood_state, self.health.cpu_temp_c, self.music.is_playing)
+            self._free_pet_window.set_live_signals(
+                self.health.mood_state, self.health.cpu_temp_c,
+                self.music.is_music_playing, self.music.is_video_playing,
+            )
         if isinstance(self._stage_widget, PetStageWidget):
-            self._stage_widget.set_live_signals(self.health.mood_state, self.health.cpu_temp_c, self.music.is_playing)
+            self._stage_widget.set_live_signals(
+                self.health.mood_state, self.health.cpu_temp_c,
+                self.music.is_music_playing, self.music.is_video_playing,
+            )
 
     def _refresh_music_ui(self) -> None:
         vis = self.cfg.get("musicVisibility", "active")
@@ -639,11 +681,20 @@ class KStageWindow(QWidget):
         tf.setPointSizeF(9.0 if is_compact else (11.0 if is_large else 10.0))
         tf.setWeight(QFont.Weight.DemiBold)
         self._track_label.setFont(tf)
-        self._track_label.setText(self.music.track or self.music.identity or "Música")
 
         sf = QFont(ui_fam)
         sf.setPointSizeF(7.8 if is_compact else (9.2 if is_large else 8.5))
         self._artist_label.setFont(sf)
+
+        show_art = bool(self.cfg.get("musicShowAlbumArt", True))
+        show_controls = bool(self.cfg.get("musicShowControls", True))
+        effective_bar_w = min(max_w, max(200, self.width() - 28))
+        reserved_w = pad_x * 2 + (cover_s + 8 if show_art else 0) + (btn_s * 2 + btn_p + 16 if show_controls else 0) + 12
+        avail_text_w = max(80, effective_bar_w - reserved_w)
+
+        raw_track = self.music.track or self.music.identity or "Música"
+        self._track_label.setText(QFontMetrics(tf).elidedText(raw_track, Qt.TextElideMode.ElideRight, avail_text_w))
+        self._track_label.setToolTip(raw_track)
 
         show_artist = bool(self.cfg.get("musicShowArtist", True))
         show_album = bool(self.cfg.get("musicShowAlbum", False))
@@ -655,10 +706,10 @@ class KStageWindow(QWidget):
                 sub_parts.append(self.music.album)
         if show_badge and self.music.identity:
             sub_parts.append(self.music.identity)
-        self._artist_label.setText(" · ".join(sub_parts))
+        raw_sub = " · ".join(sub_parts)
+        self._artist_label.setText(QFontMetrics(sf).elidedText(raw_sub, Qt.TextElideMode.ElideRight, avail_text_w))
         self._artist_label.setVisible(bool(sub_parts))
 
-        show_controls = bool(self.cfg.get("musicShowControls", True))
         self._controls_box.setVisible(show_controls)
         self._prev_trk_btn.setFixedSize(btn_s, btn_s)
         self._play_trk_btn.setFixedSize(btn_p, btn_p)
@@ -670,7 +721,6 @@ class KStageWindow(QWidget):
         if show_prog:
             self._music_progress.setValue(int(round(self.music.progress_ratio * 1000)))
 
-        show_art = bool(self.cfg.get("musicShowAlbumArt", True))
         self._cover_label.setVisible(show_art)
         if show_art:
             self._cover_label.setFixedSize(cover_s, cover_s)
@@ -708,7 +758,10 @@ class KStageWindow(QWidget):
                 self._free_pet_window.quit_requested.connect(self._quit_app)
                 self._free_pet_window.show()
             self._free_pet_window.apply_config(self.cfg, cols["music"], cols["accent"])
-            self._free_pet_window.set_live_signals(self.health.mood_state, self.health.cpu_temp_c, self.music.is_playing)
+            self._free_pet_window.set_live_signals(
+                self.health.mood_state, self.health.cpu_temp_c,
+                self.music.is_music_playing, self.music.is_video_playing,
+            )
         elif self._free_pet_window is not None:
             self._free_pet_window.close()
             self._free_pet_window.deleteLater()
@@ -728,6 +781,7 @@ class KStageWindow(QWidget):
             elif want_embedded == "media":
                 self._stage_widget = MediaStageWidget(self)
 
+        has_embedded = self._stage_widget is not None
         if self._stage_widget is not None:
             if other_slot.indexOf(self._stage_widget) >= 0:
                 other_slot.removeWidget(self._stage_widget)
@@ -736,9 +790,24 @@ class KStageWindow(QWidget):
 
             if isinstance(self._stage_widget, PetStageWidget):
                 self._stage_widget.apply_config(self.cfg, cols["music"], cols["accent"])
-                self._stage_widget.set_live_signals(self.health.mood_state, self.health.cpu_temp_c, self.music.is_playing)
+                self._stage_widget.set_live_signals(
+                    self.health.mood_state, self.health.cpu_temp_c,
+                    self.music.is_music_playing, self.music.is_video_playing,
+                )
             elif isinstance(self._stage_widget, MediaStageWidget):
                 self._stage_widget.apply_config(self.cfg, cols["music"], cols["accent"], self.health.on_battery)
+
+        # Balance vertical stretch cleanly for clockPosition = top | center | bottom
+        top_stage_active = has_embedded and pos == "bottom"
+        bottom_stage_active = has_embedded and pos != "bottom"
+        self._top_spacer.setVisible(pos != "top" and not top_stage_active)
+        self._bottom_spacer.setVisible(pos != "bottom" and not bottom_stage_active)
+        self._root_layout.setStretchFactor(self._top_spacer, 1 if self._top_spacer.isVisible() else 0)
+        self._root_layout.setStretchFactor(self._top_slot, 1 if top_stage_active else 0)
+        self._root_layout.setStretchFactor(self._bottom_slot, 1 if bottom_stage_active else 0)
+        self._root_layout.setStretchFactor(self._bottom_spacer, 1 if self._bottom_spacer.isVisible() else 0)
+        self._quick_bar.raise_()
+        self._size_grip.raise_()
 
     def open_settings(self) -> None:
         if self._settings_dialog is not None and self._settings_dialog.isVisible():
@@ -782,8 +851,11 @@ class KStageWindow(QWidget):
     def enterEvent(self, event) -> None:
         self._hovered = True
         if self.cfg.get("showQuickBar", True):
+            self._quick_bar.setGeometry(6, 4, max(40, self.width() - 12), 28)
             self._quick_bar.setVisible(True)
+            self._quick_bar.raise_()
         self._size_grip.setVisible(not bool(self.cfg.get("locked", False)))
+        self._size_grip.raise_()
         self._refresh_health_ui()
         self._refresh_music_ui()
         super().enterEvent(event)
@@ -798,9 +870,14 @@ class KStageWindow(QWidget):
 
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
+        self._quick_bar.setGeometry(6, 4, max(40, self.width() - 12), 28)
+        self._quick_bar.raise_()
         self._size_grip.move(self.width() - 16, self.height() - 16)
+        self._size_grip.raise_()
         self.cfg["winWidth"] = self.width()
         self.cfg["winHeight"] = self.height()
+        if self._music_bar.isVisible():
+            self._refresh_music_ui()
 
     def mousePressEvent(self, event) -> None:
         if event.button() == Qt.MouseButton.LeftButton and not self.cfg.get("locked", False):
@@ -828,11 +905,17 @@ class KStageWindow(QWidget):
         super().mouseReleaseEvent(event)
 
     def paintEvent(self, _event) -> None:
-        style = self.cfg.get("backdropStyle", "none")
-        if style == "none":
-            return
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        style = self.cfg.get("backdropStyle", "none")
+        if style == "none":
+            # Paint 1/255 alpha (visually 100% invisible) so Win32 layered-window hit-testing stays cohesive
+            # and never flickers enter/leave between clock digits when dragging, hovering, or right-clicking!
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(QColor(0, 0, 0, 1))
+            painter.drawRect(self.rect())
+            painter.end()
+            return
         op = float(self.cfg.get("backdropOpacity", 0.34))
         rad = float(self.cfg.get("cornerRadius", 22))
         cols = self._colors()

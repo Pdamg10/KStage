@@ -4,12 +4,13 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from PyQt6.QtCore import Qt, QUrl
-from PyQt6.QtGui import QColor, QMovie, QPixmap
+from PyQt6.QtCore import QRectF, Qt, QUrl
+from PyQt6.QtGui import QColor, QMovie, QPainter, QPainterPath, QPixmap
 from PyQt6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QPushButton,
+    QSizePolicy,
     QStackedLayout,
     QVBoxLayout,
     QWidget,
@@ -69,6 +70,8 @@ class MediaStageWidget(QWidget):
         self._image_label = QLabel(self._display_host)
         self._image_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self._image_label.setMinimumSize(40, 40)
+        # Prevent oversized images or GIFs from expanding the entire KStage window!
+        self._image_label.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Ignored)
 
         self._stack.addWidget(self._empty_label)
         self._stack.addWidget(self._image_label)
@@ -185,7 +188,10 @@ class MediaStageWidget(QWidget):
 
         key = str(p)
         if key == self._loaded_url:
-            self._render_static_pixmap()
+            if self._active_kind == "animated":
+                self._render_movie_frame()
+            else:
+                self._render_static_pixmap()
             self._update_controls_visibility()
             return
 
@@ -204,8 +210,9 @@ class MediaStageWidget(QWidget):
             mv = QMovie(key)
             if mv.isValid():
                 self._movie = mv
-                self._image_label.setMovie(mv)
+                mv.frameChanged.connect(self._render_movie_frame)
                 mv.start()
+                self._render_movie_frame()
                 self._stack.setCurrentWidget(self._image_label)
         else:
             self._active_kind = "image"
@@ -233,17 +240,53 @@ class MediaStageWidget(QWidget):
         except Exception:
             self._video_player = None
 
+    def _render_pixmap_styled(self, src: QPixmap) -> None:
+        if src is None or src.isNull():
+            return
+        target = self._image_label.size()
+        tw, th = target.width(), target.height()
+        if tw <= 4 or th <= 4:
+            return
+        mode = Qt.AspectRatioMode.KeepAspectRatioByExpanding if self.fit_mode == "cover" else Qt.AspectRatioMode.KeepAspectRatio
+        scaled = src.scaled(tw, th, mode, Qt.TransformationMode.SmoothTransformation)
+        if self.fit_mode == "cover":
+            x0 = max(0, (scaled.width() - tw) // 2)
+            y0 = max(0, (scaled.height() - th) // 2)
+            frame = scaled.copy(x0, y0, min(tw, scaled.width()), min(th, scaled.height()))
+        else:
+            frame = scaled
+
+        fw, fh = frame.width(), frame.height()
+        out = QPixmap(fw, fh)
+        out.fill(Qt.GlobalColor.transparent)
+        p = QPainter(out)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        p.setOpacity(max(0.2, min(1.0, self.media_opacity)))
+        rad = float(max(0, min(self.corner_radius, min(fw, fh) // 2)))
+        if rad > 0:
+            path = QPainterPath()
+            path.addRoundedRect(QRectF(0, 0, fw, fh), rad, rad)
+            p.setClipPath(path)
+        p.drawPixmap(0, 0, frame)
+        p.end()
+        self._image_label.setPixmap(out)
+
+    def _render_movie_frame(self) -> None:
+        if self._active_kind != "animated" or self._movie is None:
+            return
+        self._render_pixmap_styled(self._movie.currentPixmap())
+
     def _render_static_pixmap(self) -> None:
         if self._active_kind != "image" or self._pixmap is None:
             return
-        mode = Qt.AspectRatioMode.KeepAspectRatioByExpanding if self.fit_mode == "cover" else Qt.AspectRatioMode.KeepAspectRatio
-        target = self._image_label.size()
-        if target.width() > 4 and target.height() > 4:
-            self._image_label.setPixmap(self._pixmap.scaled(target, mode, Qt.TransformationMode.SmoothTransformation))
+        self._render_pixmap_styled(self._pixmap)
 
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
-        self._render_static_pixmap()
+        if self._active_kind == "animated":
+            self._render_movie_frame()
+        else:
+            self._render_static_pixmap()
 
     @property
     def effectively_paused(self) -> bool:

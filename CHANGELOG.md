@@ -1,5 +1,17 @@
 # Changelog — KStage (`org.pham.widget`)
 
+## v0.9.3 — Instant `"¡plop!"`, 1:1 Pixel-Art Dance & Video Tablet Mode + Standalone Windows Edition Overhaul
+- **Instant Landing `"¡plop!"` (Linux + Windows):** Fires immediately on first floor contact (zero multi-bounce or Wayland `shrinkDelayTimer` lag), rendering inline inside the full-screen canvas with seamless handoff to click-through `effectsWin`.
+- **1:1 Pixel-Art Dance Choreography (Linux + Windows):** Discrete 4-move integer-pixel choreography (*Side-Step Shuffle*, *Rhythm Hop & Turn*, *Disco Paw Wave*, *Happy Double-Hop*) in organic `9.5–15.5 s` bursts mixed seamlessly with autonomous strolling, hops, and random expressions while headphones and floating musical notes stay active.
+- **Seated Video Tablet Mode (Linux MPRIS2 + Windows SMTC):** Automatic music-vs-video classification seats the pet calmly holding a glowing `10×6` pixel-art tablet (`8×4` live animated screen cycling 3 looping 8-bit mini-shows: platformer runner, space rocket, sunset ocean) with character-colored pixel paws (verified 0/44 eyes occluded) plus a seated tablet for vector Kumo.
+- **Complete Linux vs. Windows Decoupling:** Added standalone `windows/pets_catalog.json` and removed all cross-directory references from `windows/` and `.github/workflows/build-windows.yml` so editing either platform never breaks the other.
+- **Windows PyQt6 Visual & Functional Audit Fixes:**
+  - Fixed Win32 layered-window transparent hover flicker (`alpha=1` cohesive hit-testing) and moved the QuickBar to a floating top overlay (`0 px` layout jump).
+  - Fixed `clockPosition` (`top`/`center`/`bottom`), long music title elision, and off-screen monitor startup recovery.
+  - Fixed `FreePetWindow` multi-monitor dead-space clamping, non-focus-stealing overlay flags, and removed `paintEvent` geometry mutations.
+  - Fixed SMTC thread pile-up (`_in_flight` lock), zero-lag `_state_ready` signal delivery, and safe `DataReader` thumbnail reading.
+  - Fixed `MediaStage` GIF scaling (`QSizePolicy.Ignored`) + rounded corners/opacity, and `ConfigDialog` 2×8 DPI-safe swatches + dynamic Stage tab row visibility.
+
 ## v0.9.2 — Zero-Clip 360° Spin, Consecutive-Throw Anti-Flicker, Config Dialog Overhaul, Eye Contrast Audit & Customizable Music Player (Linux + Windows)
 - **Full-Body 360° Spin Without Square Clipping (Linux + Windows):** Separated `liftTilt` (`origin.y = 0.25`) from centered `spinAngle` (`origin.y = 0.5`) and paired 360° flips with a smooth mid-air tuck (`spinScale: 1.0 → 0.72 → 1.0`) so the entire pet body rotates visibly inside the exact pet-sized window without clipping or adding click-blocking invisible margins.
 - **Consecutive-Throw Anti-Flicker (`FreePetWindow.qml` & `PetStage.qml`):** Kept the stationary Wayland full-screen canvas active across rapid re-grabs, mid-air catches, and a `700ms` post-landing settle window (`needsFullScreen` includes `isGrabbed || isAirborne` while expanded) and hid `effectsWin` during throws to eliminate double-resize flickers.

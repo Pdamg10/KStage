@@ -1,4 +1,4 @@
-"""Interactive desktop PetStage for Windows (PyQt6) — strict Idle = 0 FPS physics & autonomy."""
+"""Interactive desktop PetStage for Windows (PyQt6) — strict Idle = 0 FPS physics, pixel dance & tablet mode."""
 
 from __future__ import annotations
 
@@ -17,6 +17,7 @@ from pixel_pet_canvas import draw_pixel_pet, draw_vector_kumo
 
 class PetStageWidget(QWidget):
     world_pos_changed = pyqtSignal(float, float)
+    drag_screen_check = pyqtSignal(int, int)
 
     def __init__(self, parent: QWidget | None = None, free_mode: bool = False) -> None:
         super().__init__(parent)
@@ -40,6 +41,7 @@ class PetStageWidget(QWidget):
         self.health_mood: str = "calm"
         self.health_temp_c: int = -1
         self.music_playing: bool = False
+        self.video_playing: bool = False
         self.ui_font_family: str = ""
         self.text_color: QColor = QColor("#f8fafc")
         self.accent_color: QColor = QColor("#c4b5fd")
@@ -54,6 +56,7 @@ class PetStageWidget(QWidget):
         self.is_lifted: bool = False
         self.is_airborne: bool = False
         self.is_thrown: bool = False
+        self._landed_bubble_shown: bool = False
         self.facing_right: bool = True
         self.is_blinking: bool = False
         self.lift_tilt: float = 0.0
@@ -62,6 +65,12 @@ class PetStageWidget(QWidget):
         self.spin_angle: float = 0.0
         self.spin_scale: float = 1.0
         self.groove_offset_y: float = 0.0
+        self.dance_tilt: float = 0.0
+        self.dance_move: int = 0
+        self.dance_beat: int = 0
+        self._dance_cycle_count: int = 0
+        self.dance_burst_active: bool = False
+        self.tablet_frame: int = 0
         self.walk_bob_y: float = 0.0
         self.walk_step: int = 0
         self.drop_peak_y: float = 0.0
@@ -100,7 +109,7 @@ class PetStageWidget(QWidget):
         self._custom_pixmap: QPixmap | None = None
         self._loaded_custom_path: str = ""
 
-        # 4 staggered floating musical notes (active ONLY while grooving -> 0 FPS at rest)
+        # 4 staggered floating musical notes (active ONLY while music plays -> 0 FPS at rest)
         self._music_start_t: float = time.monotonic()
         self._notes_cfg = [
             {"glyph": "♪", "side": 1, "spawn": 0.74, "dx": 14.0, "dy": -32.0, "sway": 5.0, "tilt": 11.0, "cycle": 0},
@@ -109,12 +118,27 @@ class PetStageWidget(QWidget):
             {"glyph": "♩", "side": -1, "spawn": 0.20, "dx": -12.0, "dy": -30.0, "sway": -4.5, "tilt": -9.0, "cycle": 0},
         ]
 
-        # Single gated 60 Hz animation tick: runs ONLY when physics/walk/spin/squash/music is active!
+        # Single gated 60 Hz animation tick: runs ONLY when physics/walk/spin/squash/notes are active!
         # Strict Idle = 0 FPS when everything is at rest.
         self._anim_timer = QTimer(self)
         self._anim_timer.setInterval(16)
         self._anim_timer.timeout.connect(self._on_anim_frame)
         self._last_frame_t: float = time.monotonic()
+
+        # Discrete 8-bit pixel-art dance choreographer (~4.25 Hz ONLY while dancing; 0 FPS at rest!)
+        self._dance_timer = QTimer(self)
+        self._dance_timer.setInterval(235)
+        self._dance_timer.timeout.connect(self._on_dance_beat)
+
+        # One-shot burst timer so the pet dances ~9.5-15.5s, then resumes roaming & random expressions!
+        self._dance_burst_timer = QTimer(self)
+        self._dance_burst_timer.setSingleShot(True)
+        self._dance_burst_timer.timeout.connect(self._on_dance_burst_end)
+
+        # Cozy 8-bit tablet video ticker (~2.6 Hz ONLY while watching a video; 0 FPS otherwise!)
+        self._tablet_timer = QTimer(self)
+        self._tablet_timer.setInterval(380)
+        self._tablet_timer.timeout.connect(self._on_tablet_tick)
 
         # Low-frequency discrete event timers (zero continuous CPU)
         self._wander_timer = QTimer(self)
@@ -143,6 +167,11 @@ class PetStageWidget(QWidget):
         self._bubble_hide_timer = QTimer(self)
         self._bubble_hide_timer.setSingleShot(True)
         self._bubble_hide_timer.timeout.connect(self._on_bubble_hide)
+
+        self._lift_tilt_decay_timer = QTimer(self)
+        self._lift_tilt_decay_timer.setSingleShot(True)
+        self._lift_tilt_decay_timer.setInterval(110)
+        self._lift_tilt_decay_timer.timeout.connect(self._on_lift_tilt_decay)
 
     @property
     def is_pixel_avatar(self) -> bool:
@@ -203,13 +232,45 @@ class PetStageWidget(QWidget):
         return self.react_to_music and self.music_playing and not self.is_lifted
 
     @property
+    def music_mode_active(self) -> bool:
+        return self.react_to_music and self.music_playing
+
+    @property
+    def video_activity_lock(self) -> bool:
+        return self.react_to_music and self.video_playing and not self.music_playing
+
+    @property
+    def is_dancing(self) -> bool:
+        return (
+            self.show_music_notes
+            and (self.dance_burst_active or not self.auto_wander)
+            and not self.is_grabbed
+            and not self.is_airborne
+            and not self._walking
+            and self.reaction_state == "none"
+        )
+
+    @property
     def is_grooving(self) -> bool:
-        return self.show_music_notes and not self.is_grabbed and not self.is_airborne and not self._walking and self.reaction_state == "none"
+        return self.is_dancing
+
+    @property
+    def is_watching_video(self) -> bool:
+        return (
+            self.video_activity_lock
+            and not self.is_grabbed
+            and not self.is_lifted
+            and not self.is_airborne
+            and not self._walking
+            and self.reaction_state == "none"
+        )
 
     @property
     def effective_expression(self) -> str:
         if self.is_lifted:
             return "lifted"
+        if self.reaction_state == "landed":
+            return "landed"
         if self.is_thrown and self.is_airborne:
             return "falling"
         if self.reaction_state != "none":
@@ -219,9 +280,28 @@ class PetStageWidget(QWidget):
         if self.react_to_health:
             if self.health_mood in ("hot", "low_battery", "heavy"):
                 return self.health_mood
-        if self.is_grooving:
+        if self.is_dancing:
             return "music"
+        if self.is_watching_video:
+            return "watching"
         return "idle"
+
+    def start_dance_burst(self, duration_ms: int | None = None) -> None:
+        if not self.music_mode_active or self.is_grabbed or self.is_lifted or self.is_airborne or self.reaction_state != "none":
+            return
+        if self.react_to_health and self.health_mood in ("hot", "low_battery"):
+            return
+        self.dance_burst_active = True
+        self._walking = False
+        self.walk_step = 0
+        self.walk_bob_y = 0.0
+        self.dance_move = (self.dance_move + 1 + random.randrange(3)) % 4
+        self.dance_beat = 0
+        self._dance_cycle_count = 0
+        dur = duration_ms if duration_ms is not None else (9500 + random.randint(0, 6000))
+        self._dance_burst_timer.start(dur)
+        self._sync_anim_loop()
+        self.update()
 
     def apply_config(self, cfg: dict, text_hex: str, accent_hex: str) -> None:
         self.pet_name = cfg.get("petName", "Kumo") or "Kumo"
@@ -235,29 +315,53 @@ class PetStageWidget(QWidget):
         self.ui_font_family = cfg.get("uiFontFamily", "") or ""
         self.text_color = QColor(text_hex)
         self.accent_color = QColor(accent_hex)
+        if not self.react_to_music:
+            self.dance_burst_active = False
+            self._dance_burst_timer.stop()
         self._sync_custom_asset()
         self._ensure_bounds()
         self._sync_anim_loop()
         self.update()
 
-    def set_live_signals(self, health_mood: str, health_temp_c: int, music_playing: bool) -> None:
+    def set_live_signals(
+        self,
+        health_mood: str,
+        health_temp_c: int,
+        music_playing: bool,
+        video_playing: bool = False,
+    ) -> None:
         prev_mood = self.health_mood
-        prev_music = self.music_playing
+        prev_music_active = self.music_mode_active
+        prev_video_lock = self.video_activity_lock
+
         self.health_mood = health_mood
         self.health_temp_c = health_temp_c
-        self.music_playing = music_playing
+        self.music_playing = bool(music_playing)
+        self.video_playing = bool(video_playing)
 
         if prev_mood != health_mood and self.react_to_health and not self.is_lifted and not self.is_airborne:
             if health_mood == "hot":
                 t = f" {health_temp_c}°C" if health_temp_c > 0 else ""
-                self.show_bubble(f"~calor~{t}", 3600)
+                self.show_bubble(f"¡calor!{t}", 3600)
             elif health_mood == "low_battery":
                 self.show_bubble("batería baja...", 3600)
             elif health_mood == "heavy":
                 self.show_bubble("¡a tope!", 2600)
 
-        if music_playing and not prev_music:
+        if self.music_mode_active and not prev_music_active:
             self._music_start_t = time.monotonic()
+            if not self.is_grabbed and not self.is_lifted and not self.is_airborne and self.reaction_state == "none":
+                self.start_dance_burst(10500)
+        elif not self.music_mode_active and prev_music_active:
+            self.dance_burst_active = False
+            self._dance_burst_timer.stop()
+
+        if self.video_activity_lock and not prev_video_lock:
+            self.dance_burst_active = False
+            self._dance_burst_timer.stop()
+            self._walking = False
+            self.walk_step = 0
+            self.walk_bob_y = 0.0
 
         self._sync_anim_loop()
         self.update()
@@ -310,6 +414,11 @@ class PetStageWidget(QWidget):
             self.pet_y = max(self.ceiling_y, min(self.floor_y, self.pet_y))
         self._notify_world_pos()
 
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        if not self._init_pos:
+            self._ensure_bounds()
+
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
         if not self.free_mode:
@@ -329,6 +438,58 @@ class PetStageWidget(QWidget):
             self.groove_offset_y = 0.0
             self.walk_bob_y = 0.0
             self.walk_step = 0
+
+        if self.is_dancing:
+            if not self._dance_timer.isActive():
+                self._dance_timer.start()
+        else:
+            if self._dance_timer.isActive():
+                self._dance_timer.stop()
+            self.dance_beat = 0
+            self.dance_tilt = 0.0
+
+        if self.is_watching_video:
+            if not self._tablet_timer.isActive():
+                self._tablet_timer.start()
+        else:
+            if self._tablet_timer.isActive():
+                self._tablet_timer.stop()
+
+    def _on_dance_beat(self) -> None:
+        if not self.is_dancing:
+            self._dance_timer.stop()
+            self.dance_beat = 0
+            self.dance_tilt = 0.0
+            return
+        self.dance_beat = (self.dance_beat + 1) % 4
+        if self.dance_beat == 0:
+            self._dance_cycle_count += 1
+            if self._dance_cycle_count % 2 == 0:
+                self.dance_move = (self.dance_move + 1) % 4
+        if self.dance_move == 1 and self.dance_beat in (0, 2):
+            self.facing_right = not self.facing_right
+        if not self.is_pixel_avatar:
+            self.dance_tilt = -5.5 if self.dance_beat == 0 else (5.5 if self.dance_beat == 2 else 0.0)
+        else:
+            self.dance_tilt = 0.0
+        self.update()
+
+    def _on_dance_burst_end(self) -> None:
+        self.dance_burst_active = False
+        self._sync_anim_loop()
+        self.update()
+
+    def _on_tablet_tick(self) -> None:
+        if not self.is_watching_video:
+            self._tablet_timer.stop()
+            return
+        self.tablet_frame = (self.tablet_frame + 1) % 36
+        self.update()
+
+    def _on_lift_tilt_decay(self) -> None:
+        if self.is_lifted and abs(self.lift_tilt) > 0.1:
+            self.lift_tilt = 0.0
+            self.update()
 
     def show_bubble(self, msg: str, duration_ms: int = 2200) -> None:
         if not self.show_bubbles or not msg:
@@ -360,11 +521,12 @@ class PetStageWidget(QWidget):
         if self._rapid_poke_count >= 4:
             self._rapid_poke_count = 0
             self.reaction_state = "tickled"
-            self.show_bubble("¡jajaja! ✦", 2300)
+            self.show_bubble("¡jajaja!", 2300)
             self.trigger_squash(1.18, 0.84)
-            self.vy = -280.0
+            self.vy = -270.0
             self.vx = (random.random() - 0.5) * 140.0
             self.drop_peak_y = self.pet_y
+            self._landed_bubble_shown = False
             self.is_airborne = True
             self._reaction_reset_timer.start(2100)
             self._sync_anim_loop()
@@ -372,18 +534,18 @@ class PetStageWidget(QWidget):
             return
 
         reactions = [
-            ("happy", "♥", -240.0, False),
-            ("love", "♥♥", -250.0, False),
-            ("wink", ";)", -180.0, False),
-            ("cheeky", ":P", -210.0, False),
-            ("cool", "B)", -150.0, False),
-            ("surprised", "!?", -310.0, False),
-            ("shy", "///", -150.0, False),
+            ("happy", "", -240.0, False),
+            ("love", "", -250.0, False),
+            ("wink", "", -180.0, False),
+            ("cheeky", "", -210.0, False),
+            ("cool", "", -150.0, False),
+            ("surprised", "", -310.0, False),
+            ("shy", "", -150.0, False),
             ("grumpy", "¡ey!", -170.0, False),
-            ("proud", "✦", -140.0, False),
-            ("spin", "★", -320.0, True),
-            ("dizzy", "@_@", -190.0, True),
-            ("sleepy", "zZz", 0.0, False),
+            ("proud", "", -140.0, False),
+            ("spin", "", -320.0, True),
+            ("dizzy", "", -190.0, True),
+            ("sleepy", "", 0.0, False),
         ]
         idx = random.randrange(len(reactions))
         if idx == self._last_reaction_idx:
@@ -392,7 +554,8 @@ class PetStageWidget(QWidget):
         rid, bubble, hop_vy, do_spin = reactions[idx]
 
         self.reaction_state = rid
-        self.show_bubble(bubble, 2000)
+        if bubble:
+            self.show_bubble(bubble, 2000)
 
         if hop_vy < 0 and not self.is_airborne:
             if not do_spin:
@@ -400,6 +563,7 @@ class PetStageWidget(QWidget):
             self.vy = hop_vy
             self.vx = (random.random() - 0.5) * 90.0
             self.drop_peak_y = self.pet_y
+            self._landed_bubble_shown = False
             self.is_airborne = True
         elif not do_spin:
             self.trigger_squash(1.14, 0.88)
@@ -419,19 +583,19 @@ class PetStageWidget(QWidget):
             return
 
         actions = [
-            ("curious", "?", 2400, "look"),
-            ("happy", "♥", 2200, "bounce"),
-            ("wink", ";)", 2300, "wiggle"),
-            ("love", "♥♥", 2400, "bounce"),
-            ("proud", "✦", 2500, "stretch"),
-            ("sleepy", "zZz", 3000, "cozy"),
-            ("cheeky", ":P", 2300, "wiggle"),
-            ("cool", "B)", 2800, "stretch"),
-            ("shy", "///", 2100, "cozy"),
-            ("excited", "★", 2100, "minihop"),
-            ("spin", "✦", 2000, "spin"),
+            ("curious", "", 2400, "look"),
+            ("happy", "", 2200, "bounce"),
+            ("wink", "", 2300, "wiggle"),
+            ("love", "", 2400, "bounce"),
+            ("proud", "", 2500, "stretch"),
+            ("sleepy", "", 3000, "cozy"),
+            ("cheeky", "", 2300, "wiggle"),
+            ("cool", "", 2800, "stretch"),
+            ("shy", "", 2100, "cozy"),
+            ("excited", "", 2100, "minihop"),
+            ("spin", "", 2000, "spin"),
             ("grumpy", "hmph", 2100, "wiggle"),
-            ("surprised", "!", 1800, "minihop"),
+            ("surprised", "", 1800, "minihop"),
         ]
         pool = 8 if from_arrival else len(actions)
         idx = random.randrange(pool)
@@ -441,7 +605,8 @@ class PetStageWidget(QWidget):
         aid, bubble, dur, kind = actions[idx]
 
         self.reaction_state = aid
-        self.show_bubble(bubble, dur)
+        if bubble:
+            self.show_bubble(bubble, dur)
 
         if kind == "look":
             self._look_steps = 2
@@ -460,12 +625,14 @@ class PetStageWidget(QWidget):
             self.vy = -245.0
             self.vx = 0.0
             self.drop_peak_y = self.pet_y
+            self._landed_bubble_shown = False
             self.is_airborne = True
         elif kind == "minihop":
             self.trigger_squash(0.87, 1.15)
             self.vy = -220.0
             self.vx = (1.0 if self.facing_right else -1.0) * (35.0 + random.random() * 45.0)
             self.drop_peak_y = self.pet_y
+            self._landed_bubble_shown = False
             self.is_airborne = True
 
         self._reaction_reset_timer.start(dur)
@@ -511,26 +678,43 @@ class PetStageWidget(QWidget):
         self.vx = (1.0 if go_right else -1.0) * (95.0 + random.random() * 85.0)
         self.vy = -(225.0 + random.random() * 75.0)
         self.drop_peak_y = self.pet_y
+        self._landed_bubble_shown = False
         self.trigger_squash(0.86, 1.16)
         self.is_airborne = True
-        if random.random() < 0.45:
-            self.show_bubble("♪", 1300)
         self._sync_anim_loop()
 
     def _on_wander_tick(self) -> None:
-        self._wander_timer.setInterval(3600 + random.randint(0, 4200))
-        if not self.auto_wander or self.is_grabbed or self.is_lifted or self.is_airborne or self._walking:
+        self._wander_timer.setInterval(3400 + random.randint(0, 3800))
+        if (
+            not self.auto_wander
+            or self.is_grabbed
+            or self.is_lifted
+            or self.is_airborne
+            or self._walking
+            or self.video_activity_lock
+            or self.dance_burst_active
+        ):
             return
         if self.reaction_state != "none" or self.health_mood == "low_battery":
             return
-        can_move = self.max_x > 18
+        can_move = (self.max_x - self.min_x) > 18.0
         roll = random.random()
-        if can_move and roll < 0.44:
-            self.start_autonomous_stroll()
-        elif can_move and roll < 0.58:
-            self.start_autonomous_hop()
+        if self.music_mode_active:
+            if can_move and roll < 0.34:
+                self.start_autonomous_stroll()
+            elif roll < 0.72:
+                self.start_dance_burst()
+            elif can_move and roll < 0.82:
+                self.start_autonomous_hop()
+            else:
+                self.trigger_spontaneous_action(False)
         else:
-            self.trigger_spontaneous_action(False)
+            if can_move and roll < 0.44:
+                self.start_autonomous_stroll()
+            elif can_move and roll < 0.58:
+                self.start_autonomous_hop()
+            else:
+                self.trigger_spontaneous_action(False)
 
     def _on_look_tick(self) -> None:
         if self.is_grabbed or self.is_lifted or self._look_steps <= 0:
@@ -544,7 +728,7 @@ class PetStageWidget(QWidget):
 
     def _on_blink_start(self) -> None:
         self._blink_timer.setInterval(3800 + random.randint(0, 3400))
-        if self.avatar_mode != "custom" and not self.is_lifted and self.effective_expression in ("idle", "curious"):
+        if self.avatar_mode != "custom" and not self.is_lifted and self.effective_expression in ("idle", "curious", "watching"):
             self.is_blinking = True
             self._blink_end_timer.start()
             self.update()
@@ -591,23 +775,29 @@ class PetStageWidget(QWidget):
             if self.pet_y >= self.floor_y:
                 self.pet_y = self.floor_y
                 impact = abs(self.vy)
+                fall_dist = self.floor_y - self.drop_peak_y
+
+                # Show "¡plop!" IMMEDIATELY on the very first floor impact!
+                if not self._landed_bubble_shown and fall_dist > 55.0 and self.reaction_state == "none":
+                    self._landed_bubble_shown = True
+                    self.reaction_state = "landed"
+                    self.show_bubble("¡plop!", 1500)
+                    self._reaction_reset_timer.start(1250)
+
                 if impact > 210.0:
                     sr = min(0.14, impact / 3600.0)
                     self.trigger_squash(1.0 + sr, 1.0 - sr * 0.85)
                     self.vy = -impact * 0.36
                     self.vx *= 0.72
                 else:
-                    fall_dist = self.floor_y - self.drop_peak_y
                     self.vy = 0.0
                     self.vx = 0.0
                     self.is_airborne = False
                     self.is_thrown = False
                     self.lift_tilt = 0.0
-                    if fall_dist > 55.0 and self.reaction_state == "none":
+                    self._landed_bubble_shown = False
+                    if fall_dist > 55.0 and self.reaction_state == "landed":
                         self.trigger_squash(1.08, 0.92)
-                        self.reaction_state = "landed"
-                        self.show_bubble("¡plop!", 1400)
-                        self._reaction_reset_timer.start(1100)
                     else:
                         self.trigger_squash(1.04, 0.96)
 
@@ -623,8 +813,17 @@ class PetStageWidget(QWidget):
                 self._walking = False
                 self.walk_step = 0
                 self.walk_bob_y = 0.0
-                if self.auto_wander and self.reaction_state == "none" and random.random() < 0.48:
-                    self.trigger_spontaneous_action(True)
+                if (
+                    self.auto_wander
+                    and not self.video_activity_lock
+                    and not self.dance_burst_active
+                    and self.reaction_state == "none"
+                ):
+                    r = random.random()
+                    if self.music_mode_active and r < 0.42:
+                        self.start_dance_burst()
+                    elif r < 0.66:
+                        self.trigger_spontaneous_action(True)
 
         # 3. Squash & stretch smooth cubic return (zero elastic zoom overshoot)
         if self._squashing:
@@ -650,9 +849,9 @@ class PetStageWidget(QWidget):
                 self.spin_angle = 360.0 * eased
                 self.spin_scale = 1.0 - 0.28 * math.sin(sp * math.pi)
 
-        # 5. Music groove bounce
-        if self.is_grooving:
-            self.groove_offset_y = -7.0 * abs(math.sin((now - self._music_start_t) * math.pi / 0.56))
+        # 5. Smooth music bounce ONLY for non-pixel avatars (pixel pets use crisp integer 1:1 dance steps!)
+        if self.is_dancing and not self.is_pixel_avatar:
+            self.groove_offset_y = -7.0 * abs(math.sin((now - self._music_start_t) * math.pi / 0.47))
         else:
             self.groove_offset_y = 0.0
 
@@ -670,11 +869,15 @@ class PetStageWidget(QWidget):
             self.is_lifted = False
             self.is_airborne = False
             self.is_thrown = False
+            self._landed_bubble_shown = False
+            self.dance_burst_active = False
+            self._dance_burst_timer.stop()
             self._walking = False
             self._spinning = False
             self._squashing = False
             self._look_timer.stop()
             self._reaction_reset_timer.stop()
+            self._lift_tilt_decay_timer.stop()
             self.reaction_state = "none"
             self.spin_angle = 0.0
             self.spin_scale = 1.0
@@ -683,6 +886,7 @@ class PetStageWidget(QWidget):
             self.walk_bob_y = 0.0
             self.walk_step = 0
             self.groove_offset_y = 0.0
+            self.dance_tilt = 0.0
             self.vx = 0.0
             self.vy = 0.0
             self._drag_dist = 0.0
@@ -716,11 +920,14 @@ class PetStageWidget(QWidget):
                 if math.hypot(dx, dy) < 360.0:
                     self.vx = max(-750.0, min(750.0, self.vx * 0.6 + (dx / dt) * 0.4))
                     self.vy = max(-750.0, min(680.0, self.vy * 0.6 + (dy / dt) * 0.4))
+                if self.free_mode:
+                    self.drag_screen_check.emit(int(round(pos.x())), int(round(pos.y())))
                 self.pet_x = max(self.min_x, min(self.max_x, self.pet_x + dx))
                 self.pet_y = max(self.ceiling_y, min(self.floor_y, self.pet_y + dy))
-                if abs(dx) > 1.2:
-                    self.facing_right = dx > 0
+                if abs(self.vx) > 95.0:
+                    self.facing_right = self.vx > 0
                 self.lift_tilt = max(-20.0, min(20.0, -self.vx * 0.022))
+                self._lift_tilt_decay_timer.start()
                 self._last_drag_t = now
                 self._notify_world_pos()
             self._last_drag_pos = pos
@@ -736,11 +943,13 @@ class PetStageWidget(QWidget):
     def mouseReleaseEvent(self, event) -> None:
         if self.is_grabbed and event.button() == Qt.MouseButton.LeftButton:
             self.is_grabbed = False
+            self._lift_tilt_decay_timer.stop()
             self.setCursor(Qt.CursorShape.OpenHandCursor)
             if not self.is_lifted:
                 self.trigger_poke_reaction()
                 if self.pet_y < self.floor_y - 1.0 and not self.is_airborne:
                     self.drop_peak_y = self.pet_y
+                    self._landed_bubble_shown = False
                     self.is_airborne = True
                     self._sync_anim_loop()
             else:
@@ -750,6 +959,10 @@ class PetStageWidget(QWidget):
                 self.is_lifted = False
                 self.lift_tilt = 0.0
                 self.drop_peak_y = self.pet_y
+                self._landed_bubble_shown = False
+                if self.bubble_text == "¡eh!":
+                    self.bubble_text = ""
+                    self._bubble_hide_timer.stop()
                 self.is_thrown = True
                 self.is_airborne = True
                 self._sync_anim_loop()
@@ -760,7 +973,7 @@ class PetStageWidget(QWidget):
 
     def paintEvent(self, _event) -> None:
         if not self._init_pos:
-            self._ensure_bounds()
+            return
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
 
@@ -768,15 +981,15 @@ class PetStageWidget(QWidget):
         altitude = max(0.0, self.floor_y - self.pet_y)
         height_factor = max(0.35, 1.0 - (altitude / max(120.0, float(self.height()))))
 
-        # 1. Floor shadow (hidden when far above the floor in free-roam mode)
-        if not self.free_mode or altitude < 48.0:
+        # 1. Floor shadow (hidden when lifted or far above the floor in free-roam mode)
+        if not self.free_mode or (altitude < 24.0 and not self.is_lifted):
             sw = sz * 0.68 * height_factor
-            sh = max(5.0, sz * 0.13 * height_factor)
+            sh = max(5.0, sz * 0.12 * height_factor)
             sx = self.visual_pet_x + (sz - sw) / 2.0
             floor_vis_y = (self.floor_y - self.window_origin_y) if self.free_mode else self.floor_y
             sy = floor_vis_y + sz - sh * 0.45
             painter.setPen(Qt.PenStyle.NoPen)
-            painter.setBrush(QColor(0, 0, 0, int(88 * height_factor)))
+            painter.setBrush(QColor(0, 0, 0, int(86 * height_factor)))
             painter.drawEllipse(QRectF(sx, sy, sw, sh))
 
         # 2. Pet actor with squash-and-stretch + centered 360° spin + scruff lift tilt
@@ -793,7 +1006,9 @@ class PetStageWidget(QWidget):
         else:
             painter.translate(0.0, -sz * 0.5)
             painter.scale(self.spin_scale, self.spin_scale)
-            painter.rotate(self.spin_angle)
+            rot = self.spin_angle + (0.0 if self.is_pixel_avatar else self.dance_tilt)
+            if abs(rot) > 0.01:
+                painter.rotate(rot)
             painter.translate(-sz / 2.0, -sz * 0.5)
 
         local_rect = QRectF(0, 0, sz, sz)
@@ -810,13 +1025,17 @@ class PetStageWidget(QWidget):
         elif self.avatar_mode == "kumo" or self.avatar_mode == "custom":
             draw_vector_kumo(
                 painter, local_rect, expr, self.is_blinking, self.is_lifted,
-                self.facing_right, self.accent_color.name(), self.wearing_headphones
+                self.facing_right, self.accent_color.name(), self.wearing_headphones, self.tablet_frame,
             )
         else:
+            # Disable antialiasing for razor-sharp 1:1 pixel art (especially at Windows 125%/150% DPI!)
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing, False)
             draw_pixel_pet(
                 painter, local_rect, self.avatar_mode, expr, self.is_blinking,
-                self.facing_right, self.walk_step, self.accent_color.name(), self.wearing_headphones
+                self.facing_right, self.walk_step, self.accent_color.name(), self.wearing_headphones,
+                self.is_dancing, self.dance_move, self.dance_beat, self.tablet_frame,
             )
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
         painter.restore()
 
         # 3. 4 Staggered floating musical notes while music is playing (never cut off by autonomous expressions)
@@ -826,7 +1045,7 @@ class PetStageWidget(QWidget):
             fly_len = 1.60
             glyph_pool = ("♪", "♫", "♬", "♩")
             for idx, n in enumerate(self._notes_cfg):
-                local_t = (elapsed - idx * 0.68)
+                local_t = elapsed - idx * 0.68
                 if local_t < 0:
                     continue
                 cyc = int(local_t // cycle_len)
@@ -878,7 +1097,7 @@ class PetStageWidget(QWidget):
             bw = tw + 16
             bh = th + 8
             bx = max(4.0, min(self.width() - bw - 4.0, self.visual_pet_x + (sz - bw) / 2.0))
-            by = max(2.0, pet_rect.y() - bh - 6.0)
+            by = max(2.0, pet_rect.y() - bh - 4.0)
             rad = 3.0 if self.is_pixel_avatar else (bh / 2.0)
             bg = QColor(15, 18, 33, 224 if self.is_pixel_avatar else 200)
             bc = QColor(self.accent_color.red(), self.accent_color.green(), self.accent_color.blue(), 185 if self.is_pixel_avatar else 125)
