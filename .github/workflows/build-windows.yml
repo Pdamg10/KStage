@@ -74,12 +74,21 @@ jobs:
             "--exclude-module", "doctest"
           )
 
+          $ErrorActionPreference = "Stop"
+          New-Item -ItemType Directory -Force -Path "dist" | Out-Null
+
           # 1. Fast-startup portable folder (--onedir: ~1-2s launch, zero TEMP decompression)
-          pyinstaller --onedir --distpath dist-portable @commonArgs windows/main.py
+          pyinstaller --onedir --distpath dist-portable --workpath build-portable @commonArgs windows/main.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Compress-Archive -Path "dist-portable/KStage-Windows" -DestinationPath "dist/KStage-Windows-Portable.zip" -Force
 
           # 2. Lean single-file convenience executable (--onefile)
-          pyinstaller --onefile --distpath dist @commonArgs windows/main.py
+          pyinstaller --onefile --distpath dist --workpath build-onefile @commonArgs windows/main.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          if (-not (Test-Path "dist/KStage-Windows-Portable.zip")) { throw "Missing dist/KStage-Windows-Portable.zip" }
+          if (-not (Test-Path "dist/KStage-Windows.exe")) { throw "Missing dist/KStage-Windows.exe" }
+          Get-Item "dist/KStage-Windows-Portable.zip", "dist/KStage-Windows.exe" | Format-Table Name, Length
 
       - name: Upload Windows artifacts (Portable ZIP + Single-File EXE)
         uses: actions/upload-artifact@v4
