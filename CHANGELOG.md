@@ -1,5 +1,16 @@
 # Changelog — KStage (`org.pham.widget`)
 
+## v0.9.5 — Windows Fast Startup (`--onedir` Portable), Runtime Optimization & Official Cross-Platform KStage Icon
+- **Fast Windows Startup & Portable Packaging (`windows/build.bat`, `.github/workflows/build-windows.yml`, `windows/main.py`):**
+  - Added fast-launch `--onedir` **`KStage-Windows-Portable.zip`** (zero `%TEMP%` extraction on startup, ~1–2 s launch) alongside a lean `--onefile` `KStage-Windows.exe` with unused Qt6/stdlib modules excluded while preserving `--collect-all winrt`.
+  - Deferred tray, `HealthMonitor` (background daemon thread), `MusicBridge` (non-blocking background WinRT import + asyncio loop), and stage loading until after `win.show()` paints the clock, plus lazy imports for `ConfigDialog` and stages.
+- **Smooth Win32 Runtime Performance (`windows/`):**
+  - Added 96-entry LRU `QPixmap` sprite cache in `pixel_pet_canvas.py` (~26 ms/frame → ~0.01 ms/frame).
+  - Read SMTC album art streams only on track/artist/album change and split `progress_changed` from full `changed` updates (zero redundant `setStyleSheet()` or `_round_pixmap()` every 1.5 s).
+  - Replaced CPU-blur `QGraphicsDropShadowEffect` on clock labels with direct-painted `_ShadowLabel`, cached QSS/fonts/cover renders, coalesced Win32 drag moves (~60 Hz), added adaptive 16/33 ms pet note loop (`Idle = 0 FPS`), cached `QFontDatabase.families()` in `ConfigDialog`, and optimized GIF frames in `MediaStageWidget`.
+- **Official Cross-Platform KStage Icon (Linux + Windows):**
+  - Designed custom vector KStage icon (Kumo with lavender-cyan headphones, minimal desktop clock pill, sparkle & music note) shipped as `contents/icons/kstage.{svg,png}` (wired into `metadata.json`, `contents/ui/main.qml`, and `install.sh` Freedesktop `hicolor` installation) and standalone 7-size multi-resolution `windows/assets/kstage.ico` (embedded in `KStage-Windows.exe`, Windows Taskbar `AppUserModelID`, dialogs, and System Tray).
+
 ## v0.9.4 — Fix Windows SMTC Music & Video Detection in Bundled `.exe`
 - **Bundled WinRT Projections (`windows/requirements.txt`, `windows/build.bat`, `.github/workflows/build-windows.yml`):** Added missing `winrt-Windows.Foundation.Collections` and `winrt-Windows.Media` packages, switched PyInstaller from partial `--hidden-import` flags to `--collect-all winrt` so all native WinRT `.pyd`/DLL projections bundle inside `KStage-Windows.exe`, and added a live Windows CI SMTC smoke test step.
 - **Persistent SMTC Worker & Firefox AUMID Support (`windows/music_bridge.py`):** Replaced per-poll `asyncio.run()` thread creation with a single persistent background asyncio loop reusing `SessionManager`, added defensive `get_sessions()` / `playback_type` guards, added Windows Firefox hash AUMIDs (`308046B0AF4A39CB`, `E7CF176E110C211B`), and added deduplicated error diagnostics (`%APPDATA%\KStage\smtc_debug.log`).
