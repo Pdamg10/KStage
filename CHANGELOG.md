@@ -1,5 +1,9 @@
 # Changelog — KStage (`org.pham.widget`)
 
+## v0.9.4 — Fix Windows SMTC Music & Video Detection in Bundled `.exe`
+- **Bundled WinRT Projections (`windows/requirements.txt`, `windows/build.bat`, `.github/workflows/build-windows.yml`):** Added missing `winrt-Windows.Foundation.Collections` and `winrt-Windows.Media` packages, switched PyInstaller from partial `--hidden-import` flags to `--collect-all winrt` so all native WinRT `.pyd`/DLL projections bundle inside `KStage-Windows.exe`, and added a live Windows CI SMTC smoke test step.
+- **Persistent SMTC Worker & Firefox AUMID Support (`windows/music_bridge.py`):** Replaced per-poll `asyncio.run()` thread creation with a single persistent background asyncio loop reusing `SessionManager`, added defensive `get_sessions()` / `playback_type` guards, added Windows Firefox hash AUMIDs (`308046B0AF4A39CB`, `E7CF176E110C211B`), and added deduplicated error diagnostics (`%APPDATA%\KStage\smtc_debug.log`).
+
 ## v0.9.3 — Instant `"¡plop!"`, 1:1 Pixel-Art Dance & Video Tablet Mode + Standalone Windows Edition Overhaul
 - **Instant Landing `"¡plop!"` (Linux + Windows):** Fires immediately on first floor contact (zero multi-bounce or Wayland `shrinkDelayTimer` lag), rendering inline inside the full-screen canvas with seamless handoff to click-through `effectsWin`.
 - **1:1 Pixel-Art Dance Choreography (Linux + Windows):** Discrete 4-move integer-pixel choreography (*Side-Step Shuffle*, *Rhythm Hop & Turn*, *Disco Paw Wave*, *Happy Double-Hop*) in organic `9.5–15.5 s` bursts mixed seamlessly with autonomous strolling, hops, and random expressions while headphones and floating musical notes stay active.

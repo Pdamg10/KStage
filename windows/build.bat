@@ -14,8 +14,7 @@ pyinstaller ^
   --windowed ^
   --name KStage-Windows ^
   --add-data "pets_catalog.json;." ^
-  --hidden-import winrt.windows.media.control ^
-  --hidden-import winrt.windows.storage.streams ^
+  --collect-all winrt ^
   main.py
 
 echo.

@@ -26,13 +26,14 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -r windows/requirements.txt pyinstaller
 
-      - name: Verify standalone Windows 44-pet catalog loader
+      - name: Verify standalone Windows 44-pet catalog & WinRT SMTC bindings
         run: |
-          python -c "import sys; sys.path.insert(0, 'windows'); from pets_loader import get_pet_catalog; c = get_pet_catalog(); print('Loaded pets:', len(c)); assert len(c) >= 44"
+          python -c "import sys, asyncio; sys.path.insert(0, 'windows'); from pets_loader import get_pet_catalog; c = get_pet_catalog(); print('Loaded pets:', len(c)); assert len(c) >= 44"
+          python -c "import asyncio; from winrt.windows.media import MediaPlaybackType; from winrt.windows.media.control import GlobalSystemMediaTransportControlsSessionManager as M; from winrt.windows.storage.streams import DataReader; mgr = asyncio.run(M.request_async()); print('SMTC sessions:', len(list(mgr.get_sessions())), 'Video enum:', int(MediaPlaybackType.VIDEO))"
 
       - name: Build KStage-Windows.exe with PyInstaller
         run: |
-          pyinstaller --noconfirm --clean --onefile --windowed --name KStage-Windows --paths windows --add-data "windows/pets_catalog.json;." --hidden-import winrt.windows.media.control --hidden-import winrt.windows.storage.streams windows/main.py
+          pyinstaller --noconfirm --clean --onefile --windowed --name KStage-Windows --paths windows --add-data "windows/pets_catalog.json;." --collect-all winrt windows/main.py
 
       - name: Upload Windows .exe artifact
         uses: actions/upload-artifact@v4

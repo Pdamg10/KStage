@@ -1,20 +1,24 @@
 """Windows SMTC (System Media Transport Controls) music & video bridge with safe fallback.
 
-Uses `winrt.windows.media.control` on Windows when installed (bundled in KStage-Windows.exe)
-to integrate with Spotify, Chrome/Edge/Firefox, Apple Music, VLC, mpv, etc., with cover art,
-prev/play-pause/next controls, and automatic music-vs-video classification for the desktop pet.
+Uses `winrt.windows.media.control` on Windows (bundled via `--collect-all winrt` in KStage-Windows.exe)
+on a single persistent background asyncio thread to integrate with Spotify, Chrome/Edge/Firefox/Brave,
+Apple Music, VLC, mpv, etc., with cover art, playback controls, and music-vs-video classification.
 """
 
 from __future__ import annotations
 
 import asyncio
+import datetime
 import re
 import sys
 import threading
+import traceback
 from typing import Any
 
 from PyQt6.QtCore import QObject, QTimer, pyqtSignal
 from PyQt6.QtGui import QPixmap
+
+from config_store import get_config_path
 
 
 _VIDEO_EXT_RE = re.compile(r"\.(mp4|mkv|webm|avi|mov|m4v|ogv|flv|wmv|ts|m2ts)(\s|$)", re.IGNORECASE)
@@ -35,8 +39,9 @@ _VIDEO_APPS = (
 )
 
 _BROWSERS = (
-    "chrome", "msedge", "edge", "firefox", "brave", "opera", "vivaldi",
-    "zen", "librewolf", "floorp", "waterfox", "thorium", "arc", "chromium",
+    "chrome", "msedge", "edge", "firefox", "mozilla", "308046b0af4a39cb", "e7cf176e110c211b",
+    "brave", "opera", "vivaldi", "zen", "librewolf", "floorp", "waterfox",
+    "thorium", "arc", "chromium", "yandex", "duckduckgo",
 )
 
 
@@ -48,11 +53,11 @@ def _friendly_app_name(app_id: str) -> str:
     low = base.lower()
     if "spotify" in low:
         return "Spotify"
-    if "msedge" in low:
+    if "msedge" in low or "edge" in low:
         return "Edge"
     if "chrome" in low:
         return "Chrome"
-    if "firefox" in low:
+    if "firefox" in low or "mozilla" in low or low in ("308046b0af4a39cb", "e7cf176e110c211b"):
         return "Firefox"
     if "brave" in low:
         return "Brave"
@@ -60,6 +65,8 @@ def _friendly_app_name(app_id: str) -> str:
         return "Opera"
     if "vivaldi" in low:
         return "Vivaldi"
+    if "zen" in low:
+        return "Zen"
     if "vlc" in low:
         return "VLC"
     if "mpv" in low:
@@ -139,19 +146,61 @@ class MusicBridge(QObject):
         self._in_flight = False
         self._flight_lock = threading.Lock()
         self._last_thumb_key: str = ""
+        self._last_error_key: str = ""
+
+        # Persistent background asyncio event loop (zero thread/apartment churn on Windows!)
+        self._loop: asyncio.AbstractEventLoop | None = None
+        self._loop_thread: threading.Thread | None = None
+        self._session_manager: Any = None
 
         if sys.platform == "win32":
             try:
                 import winrt.windows.media.control  # type: ignore  # noqa: F401
                 self._smtc_available = True
-            except Exception:
+                self._ensure_loop_thread()
+            except Exception as exc:
                 self._smtc_available = False
+                self._log_error("smtc_import", exc)
 
         self._state_ready.connect(self._apply_state)
 
         self._poll_timer = QTimer(self)
-        self._poll_timer.setInterval(1800)
+        self._poll_timer.setInterval(1500)
         self._poll_timer.timeout.connect(self._poll_tick)
+
+    def _log_error(self, tag: str, exc: Exception) -> None:
+        key = f"{tag}:{type(exc).__name__}:{exc}"
+        if key == self._last_error_key:
+            return
+        self._last_error_key = key
+        try:
+            log_path = get_config_path().parent / "smtc_debug.log"
+            ts = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+            tb = "".join(traceback.format_exception(type(exc), exc, exc.__traceback__))
+            with log_path.open("a", encoding="utf-8") as fh:
+                fh.write(f"[{ts}] {tag}: {exc}\n{tb}\n")
+        except Exception:
+            pass
+
+    def _ensure_loop_thread(self) -> None:
+        if self._loop is not None and self._loop_thread is not None and self._loop_thread.is_alive():
+            return
+        ready = threading.Event()
+
+        def runner() -> None:
+            loop = asyncio.new_event_loop()
+            asyncio.set_event_loop(loop)
+            self._loop = loop
+            ready.set()
+            try:
+                loop.run_forever()
+            finally:
+                loop.close()
+
+        t = threading.Thread(target=runner, name="KStage-SMTC", daemon=True)
+        t.start()
+        self._loop_thread = t
+        ready.wait(timeout=2.0)
 
     @property
     def is_music_playing(self) -> bool:
@@ -190,13 +239,30 @@ class MusicBridge(QObject):
             self.changed.emit()
 
     def _poll_tick(self) -> None:
-        if self.player_mode == "off" or not self._smtc_available:
+        if self.player_mode == "off" or not self._smtc_available or self._loop is None:
             return
         with self._flight_lock:
             if self._in_flight:
                 return
             self._in_flight = True
-        threading.Thread(target=self._fetch_smtc_thread, daemon=True).start()
+
+        async def task() -> None:
+            try:
+                state = await self._async_read_smtc()
+                self._state_ready.emit(state)
+            except Exception as exc:
+                self._session_manager = None
+                self._log_error("smtc_poll", exc)
+            finally:
+                with self._flight_lock:
+                    self._in_flight = False
+
+        try:
+            asyncio.run_coroutine_threadsafe(task(), self._loop)
+        except Exception as exc:
+            with self._flight_lock:
+                self._in_flight = False
+            self._log_error("smtc_schedule", exc)
 
     def _apply_state(self, state: dict[str, Any]) -> None:
         if self.player_mode == "off":
@@ -237,10 +303,18 @@ class MusicBridge(QObject):
         if now != prev:
             self.changed.emit()
 
+    def _safe_sessions(self, manager: Any) -> list[Any]:
+        try:
+            return list(manager.get_sessions())
+        except Exception as exc:
+            self._log_error("smtc_get_sessions", exc)
+            cur = manager.get_current_session()
+            return [cur] if cur is not None else []
+
     def _pick_session(self, manager: Any) -> Any:
-        sessions = list(manager.get_sessions())
+        sessions = self._safe_sessions(manager)
         if not sessions:
-            return None
+            return manager.get_current_session()
         pref = self.preferred_player
         preferred_match = None
         if pref:
@@ -255,34 +329,38 @@ class MusicBridge(QObject):
             return preferred_match
         return manager.get_current_session() or sessions[0]
 
+    def _is_session_playing(self, session: Any, playing_enum: Any) -> bool:
+        try:
+            pb = session.get_playback_info()
+            if pb is None:
+                return False
+            st = pb.playback_status
+            return st == playing_enum or int(st) == 4
+        except Exception:
+            return False
+
     def _pick_playing_session(self, manager: Any, primary_session: Any, playing_enum: Any) -> Any:
         """Pick an actively playing session for PetStage (falls back to any playing app unless custom_only)."""
-        if primary_session is not None:
-            pb = primary_session.get_playback_info()
-            if pb and pb.playback_status == playing_enum:
-                return primary_session
+        if primary_session is not None and self._is_session_playing(primary_session, playing_enum):
+            return primary_session
         if self.player_mode == "custom_only":
             return None
         cur = manager.get_current_session()
-        if cur is not None:
-            pb = cur.get_playback_info()
-            if pb and pb.playback_status == playing_enum:
-                return cur
-        for s in list(manager.get_sessions()):
-            pb = s.get_playback_info()
-            if pb and pb.playback_status == playing_enum:
+        if cur is not None and self._is_session_playing(cur, playing_enum):
+            return cur
+        for s in self._safe_sessions(manager):
+            if self._is_session_playing(s, playing_enum):
                 return s
         return None
 
-    def _fetch_smtc_thread(self) -> None:
-        try:
-            state = asyncio.run(self._async_read_smtc())
-            self._state_ready.emit(state)
-        except Exception:
-            pass
-        finally:
-            with self._flight_lock:
-                self._in_flight = False
+    async def _get_manager(self) -> Any:
+        from winrt.windows.media.control import (  # type: ignore
+            GlobalSystemMediaTransportControlsSessionManager as SessionManager,
+        )
+
+        if self._session_manager is None:
+            self._session_manager = await SessionManager.request_async()
+        return self._session_manager
 
     async def _read_thumbnail_bytes(self, thumbnail_ref: Any) -> bytes:
         if not thumbnail_ref:
@@ -316,22 +394,37 @@ class MusicBridge(QObject):
                     pass
         return b""
 
+    async def _safe_media_props(self, session: Any) -> Any:
+        try:
+            return await session.try_get_media_properties_async()
+        except Exception as exc:
+            self._log_error("smtc_media_props", exc)
+            return None
+
+    def _safe_playback_type(self, props: Any) -> int | None:
+        if props is None:
+            return None
+        try:
+            raw_pt = getattr(props, "playback_type", None)
+            return int(raw_pt) if raw_pt is not None else None
+        except Exception:
+            return None
+
     async def _async_read_smtc(self) -> dict[str, Any]:
         from winrt.windows.media.control import (  # type: ignore
-            GlobalSystemMediaTransportControlsSessionManager as SessionManager,
             GlobalSystemMediaTransportControlsSessionPlaybackStatus as PlaybackStatus,
         )
 
-        manager = await SessionManager.request_async()
+        manager = await self._get_manager()
         session = self._pick_session(manager)
         if session is None:
             return {"has_player": False, "pet_media_kind": "none"}
 
         pb = session.get_playback_info()
         status = pb.playback_status if pb else None
-        is_playing = status == PlaybackStatus.PLAYING
-        is_paused = status == PlaybackStatus.PAUSED
-        props = await session.try_get_media_properties_async()
+        is_playing = status == PlaybackStatus.PLAYING or (status is not None and int(status) == 4)
+        is_paused = status == PlaybackStatus.PAUSED or (status is not None and int(status) == 5)
+        props = await self._safe_media_props(session)
         track = (props.title or "").strip() if props else ""
         artist = (props.artist or "").strip() if props else ""
         album = (getattr(props, "album_title", "") or "").strip() if props else ""
@@ -348,12 +441,11 @@ class MusicBridge(QObject):
                 p_track = track
                 p_album = album
             else:
-                p_props = await pet_session.try_get_media_properties_async()
+                p_props = await self._safe_media_props(pet_session)
                 p_app = pet_session.source_app_user_model_id or ""
                 p_track = (p_props.title or "").strip() if p_props else ""
                 p_album = (getattr(p_props, "album_title", "") or "").strip() if p_props else ""
-            raw_pt = getattr(p_props, "playback_type", None) if p_props else None
-            pt_val = int(raw_pt) if raw_pt is not None else None
+            pt_val = self._safe_playback_type(p_props)
             pet_media_kind = classify_media_kind(p_app, p_track, p_album, pt_val)
 
         progress_ratio = 0.0
@@ -388,24 +480,23 @@ class MusicBridge(QObject):
         }
 
     def _run_control(self, action: str) -> None:
-        if not self._smtc_available:
+        if not self._smtc_available or self._loop is None:
             return
 
-        def worker() -> None:
+        async def task() -> None:
             try:
-                asyncio.run(self._async_control(action))
-            except Exception:
-                pass
+                await self._async_control(action)
+            except Exception as exc:
+                self._log_error(f"smtc_ctrl_{action}", exc)
 
-        threading.Thread(target=worker, daemon=True).start()
+        try:
+            asyncio.run_coroutine_threadsafe(task(), self._loop)
+        except Exception as exc:
+            self._log_error(f"smtc_ctrl_sched_{action}", exc)
         QTimer.singleShot(350, self._poll_tick)
 
     async def _async_control(self, action: str) -> None:
-        from winrt.windows.media.control import (  # type: ignore
-            GlobalSystemMediaTransportControlsSessionManager as SessionManager,
-        )
-
-        manager = await SessionManager.request_async()
+        manager = await self._get_manager()
         session = self._pick_session(manager)
         if session is None:
             return
