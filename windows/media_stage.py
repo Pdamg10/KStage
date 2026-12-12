@@ -52,6 +52,9 @@ class MediaStageWidget(QWidget):
         self._video_player = None
         self._audio_output = None
         self._video_widget = None
+        self._clip_cache_key: tuple[int, int, float] | None = None
+        self._clip_cache_path: QPainterPath | None = None
+        self._last_css_key: tuple[str, str, int] | None = None
 
         root_layout = QVBoxLayout(self)
         root_layout.setContentsMargins(0, 0, 0, 0)
@@ -123,16 +126,19 @@ class MediaStageWidget(QWidget):
         self.text_hex = text_hex
         self.accent_hex = accent_hex
 
-        self._empty_label.setStyleSheet(
-            f"color: {text_hex}; background: rgba(15, 18, 30, 110); "
-            f"border: 1px solid {accent_hex}; border-radius: {self.corner_radius}px; padding: 12px;"
-        )
-        btn_css = (
-            f"QPushButton {{ color: {text_hex}; background: rgba(15,18,30,185); "
-            f"border: 1px solid {accent_hex}; border-radius: 12px; font-size: 11px; }}"
-            f"QPushButton:hover {{ background: rgba(196,181,253,80); }}"
-        )
-        self._controls.setStyleSheet(btn_css + f"QLabel {{ color: {text_hex}; font-size: 11px; }}")
+        css_key = (text_hex, accent_hex, self.corner_radius)
+        if css_key != self._last_css_key:
+            self._last_css_key = css_key
+            self._empty_label.setStyleSheet(
+                f"color: {text_hex}; background: rgba(15, 18, 30, 110); "
+                f"border: 1px solid {accent_hex}; border-radius: {self.corner_radius}px; padding: 12px;"
+            )
+            btn_css = (
+                f"QPushButton {{ color: {text_hex}; background: rgba(15,18,30,185); "
+                f"border: 1px solid {accent_hex}; border-radius: 12px; font-size: 11px; }}"
+                f"QPushButton:hover {{ background: rgba(196,181,253,80); }}"
+            )
+            self._controls.setStyleSheet(btn_css + f"QLabel {{ color: {text_hex}; font-size: 11px; }}")
 
         self._scan_folder()
         self._load_active_item()
@@ -240,7 +246,7 @@ class MediaStageWidget(QWidget):
         except Exception:
             self._video_player = None
 
-    def _render_pixmap_styled(self, src: QPixmap) -> None:
+    def _render_pixmap_styled(self, src: QPixmap, fast: bool = False) -> None:
         if src is None or src.isNull():
             return
         target = self._image_label.size()
@@ -248,7 +254,8 @@ class MediaStageWidget(QWidget):
         if tw <= 4 or th <= 4:
             return
         mode = Qt.AspectRatioMode.KeepAspectRatioByExpanding if self.fit_mode == "cover" else Qt.AspectRatioMode.KeepAspectRatio
-        scaled = src.scaled(tw, th, mode, Qt.TransformationMode.SmoothTransformation)
+        xform = Qt.TransformationMode.FastTransformation if fast else Qt.TransformationMode.SmoothTransformation
+        scaled = src.scaled(tw, th, mode, xform)
         if self.fit_mode == "cover":
             x0 = max(0, (scaled.width() - tw) // 2)
             y0 = max(0, (scaled.height() - th) // 2)
@@ -257,16 +264,25 @@ class MediaStageWidget(QWidget):
             frame = scaled
 
         fw, fh = frame.width(), frame.height()
+        rad = float(max(0, min(self.corner_radius, min(fw, fh) // 2)))
+        op = max(0.2, min(1.0, self.media_opacity))
+        if rad <= 0 and op >= 0.999:
+            self._image_label.setPixmap(frame)
+            return
+
         out = QPixmap(fw, fh)
         out.fill(Qt.GlobalColor.transparent)
         p = QPainter(out)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        p.setOpacity(max(0.2, min(1.0, self.media_opacity)))
-        rad = float(max(0, min(self.corner_radius, min(fw, fh) // 2)))
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, not fast)
+        p.setOpacity(op)
         if rad > 0:
-            path = QPainterPath()
-            path.addRoundedRect(QRectF(0, 0, fw, fh), rad, rad)
-            p.setClipPath(path)
+            ck = (fw, fh, rad)
+            if ck != self._clip_cache_key or self._clip_cache_path is None:
+                path = QPainterPath()
+                path.addRoundedRect(QRectF(0, 0, fw, fh), rad, rad)
+                self._clip_cache_key = ck
+                self._clip_cache_path = path
+            p.setClipPath(self._clip_cache_path)
         p.drawPixmap(0, 0, frame)
         p.end()
         self._image_label.setPixmap(out)
@@ -274,7 +290,7 @@ class MediaStageWidget(QWidget):
     def _render_movie_frame(self) -> None:
         if self._active_kind != "animated" or self._movie is None:
             return
-        self._render_pixmap_styled(self._movie.currentPixmap())
+        self._render_pixmap_styled(self._movie.currentPixmap(), fast=True)
 
     def _render_static_pixmap(self) -> None:
         if self._active_kind != "image" or self._pixmap is None:

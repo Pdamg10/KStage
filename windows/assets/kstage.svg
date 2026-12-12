@@ -1,0 +1,144 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <!-- Deep cosmic midnight squircle background -->
+    <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#241e52"/>
+      <stop offset="52%" stop-color="#13142c"/>
+      <stop offset="100%" stop-color="#090b18"/>
+    </linearGradient>
+
+    <!-- Soft ambient stage aurora behind Kumo -->
+    <radialGradient id="stageGlow" cx="50%" cy="56%" r="44%">
+      <stop offset="0%" stop-color="#c4b5fd" stop-opacity="0.34"/>
+      <stop offset="55%" stop-color="#67e8f9" stop-opacity="0.11"/>
+      <stop offset="100%" stop-color="#090b18" stop-opacity="0"/>
+    </radialGradient>
+
+    <!-- Luminous lavender-to-cyan accent gradient -->
+    <linearGradient id="accentGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#d8b4fe"/>
+      <stop offset="50%" stop-color="#a78bfa"/>
+      <stop offset="100%" stop-color="#67e8f9"/>
+    </linearGradient>
+
+    <!-- Subtle squircle border stroke -->
+    <linearGradient id="borderGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#e9d5ff" stop-opacity="0.72"/>
+      <stop offset="50%" stop-color="#a78bfa" stop-opacity="0.38"/>
+      <stop offset="100%" stop-color="#67e8f9" stop-opacity="0.65"/>
+    </linearGradient>
+
+    <!-- Pearl-lavender cloud body gradient for Kumo -->
+    <linearGradient id="kumoGrad" x1="50%" y1="0%" x2="50%" y2="100%">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="68%" stop-color="#f3eeff"/>
+      <stop offset="100%" stop-color="#ddd2fe"/>
+    </linearGradient>
+
+    <!-- Earcup inner highlight -->
+    <linearGradient id="cupGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#c4b5fd"/>
+      <stop offset="100%" stop-color="#67e8f9"/>
+    </linearGradient>
+
+    <!-- Minimal clock pill glass fill -->
+    <linearGradient id="pillGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.11"/>
+      <stop offset="100%" stop-color="#c4b5fd" stop-opacity="0.16"/>
+    </linearGradient>
+  </defs>
+
+  <!-- 1. Rounded Squircle Tile -->
+  <rect x="24" y="24" width="464" height="464" rx="112" fill="url(#bgGrad)"/>
+  <rect x="24" y="24" width="464" height="464" rx="112" fill="url(#stageGlow)"/>
+  <rect x="28" y="28" width="456" height="456" rx="108" fill="none" stroke="url(#borderGrad)" stroke-width="6"/>
+
+  <!-- 2. Minimal Top Desktop Clock Bar Motif (pure geometric vectors, zero font dependency) -->
+  <g id="clock-pill">
+    <rect x="164" y="66" width="184" height="46" rx="23" fill="url(#pillGrad)" stroke="#c4b5fd" stroke-opacity="0.42" stroke-width="2.5"/>
+    <!-- Mini clock dial -->
+    <circle cx="195" cy="89" r="12" fill="none" stroke="#67e8f9" stroke-width="3.2"/>
+    <path d="M195 82 V89 L200 93" fill="none" stroke="#f8fafc" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+    <!-- Stylized luminous time bars (symmetric 12:00 rhythm) -->
+    <rect x="220" y="83" width="38" height="12" rx="6" fill="#f8fafc" fill-opacity="0.95"/>
+    <circle cx="268" cy="84" r="3" fill="#c4b5fd"/>
+    <circle cx="268" cy="94" r="3" fill="#c4b5fd"/>
+    <rect x="278" y="83" width="48" height="12" rx="6" fill="#e9d5ff" fill-opacity="0.9"/>
+  </g>
+
+  <!-- 3. Subtle Interactive Stage Ring & Ground Shadow -->
+  <ellipse cx="256" cy="422" rx="134" ry="22" fill="none" stroke="url(#accentGrad)" stroke-opacity="0.34" stroke-width="3.5"/>
+  <ellipse cx="256" cy="420" rx="102" ry="15" fill="#050610" fill-opacity="0.65"/>
+
+  <!-- 4. Floating Accents: Cosmic Sparkle (left) & Music Note (right) -->
+  <g id="accents">
+    <!-- 4-point sparkle star -->
+    <path d="M108 134 C109 152 115 158 133 159 C115 160 109 166 108 184 C107 166 101 160 83 159 C101 158 107 152 108 134 Z" fill="#fde047"/>
+    <circle cx="136" cy="134" r="5" fill="#67e8f9" fill-opacity="0.9"/>
+    <circle cx="88" cy="190" r="3.5" fill="#c4b5fd" fill-opacity="0.8"/>
+
+    <!-- Pure vector eighth-note glyph -->
+    <g transform="translate(384, 126)">
+      <path d="M22 6 L22 44 C18 41 12 40 7 43 C0 46 -2 53 1 58 C4 63 12 64 19 60 C25 57 29 52 29 46 L29 19 L46 15 L46 27 C46 29 48 30 50 29 C53 27 54 23 54 18 L54 2 C54 0 52 -1 50 0 L24 5 C23 5 22 6 22 6 Z" fill="url(#accentGrad)"/>
+    </g>
+  </g>
+
+  <!-- 5. Kumo's Glowing Headphones Band (behind cloud body) -->
+  <path d="M114 282 C114 176 174 146 256 146 C338 146 398 176 398 282" fill="none" stroke="url(#accentGrad)" stroke-width="20" stroke-linecap="round"/>
+  <path d="M114 282 C114 176 174 146 256 146 C338 146 398 176 398 282" fill="none" stroke="#ffffff" stroke-opacity="0.32" stroke-width="5" stroke-linecap="round"/>
+
+  <!-- 6. Kumo Cute Feet -->
+  <g id="kumo-feet" fill="url(#kumoGrad)" stroke="#b79df9" stroke-width="5">
+    <rect x="192" y="366" width="38" height="44" rx="19"/>
+    <rect x="282" y="366" width="38" height="44" rx="19"/>
+  </g>
+
+  <!-- 7. Kumo Fluffy Cloud Body (symmetric & readable at 16px..512px) -->
+  <g id="kumo-body">
+    <!-- Outer soft outline silhouette -->
+    <g fill="url(#kumoGrad)" stroke="#b79df9" stroke-width="6">
+      <circle cx="192" cy="212" r="46"/>
+      <circle cx="320" cy="212" r="46"/>
+      <circle cx="152" cy="296" r="58"/>
+      <circle cx="360" cy="296" r="58"/>
+      <rect x="148" y="206" width="216" height="176" rx="84"/>
+    </g>
+    <!-- Seamless interior fill (blends lobes cleanly) -->
+    <g fill="url(#kumoGrad)" stroke="none">
+      <circle cx="192" cy="212" r="43"/>
+      <circle cx="320" cy="212" r="43"/>
+      <circle cx="152" cy="296" r="55"/>
+      <circle cx="360" cy="296" r="55"/>
+      <rect x="151" y="209" width="210" height="170" rx="81"/>
+    </g>
+  </g>
+
+  <!-- 8. Glowing Headphone Earcups (over cloud edges) -->
+  <g id="headphone-cups">
+    <rect x="88" y="252" width="40" height="76" rx="20" fill="url(#cupGrad)" stroke="#1e1b4b" stroke-width="4"/>
+    <rect x="102" y="268" width="12" height="44" rx="6" fill="#ffffff" fill-opacity="0.55"/>
+
+    <rect x="384" y="252" width="40" height="76" rx="20" fill="url(#cupGrad)" stroke="#1e1b4b" stroke-width="4"/>
+    <rect x="398" y="268" width="12" height="44" rx="6" fill="#ffffff" fill-opacity="0.55"/>
+  </g>
+
+  <!-- 9. Kumo Expressive Kawaii Face -->
+  <g id="kumo-face">
+    <!-- Rosy cheeks -->
+    <ellipse cx="164" cy="316" rx="22" ry="12" fill="#fb7185" fill-opacity="0.72"/>
+    <ellipse cx="348" cy="316" rx="22" ry="12" fill="#fb7185" fill-opacity="0.72"/>
+
+    <!-- Left eye -->
+    <ellipse cx="206" cy="288" rx="18" ry="22" fill="#1e1b2e"/>
+    <circle cx="199" cy="279" r="6.5" fill="#ffffff"/>
+    <circle cx="212" cy="296" r="3" fill="#ffffff" fill-opacity="0.85"/>
+
+    <!-- Right eye -->
+    <ellipse cx="306" cy="288" rx="18" ry="22" fill="#1e1b2e"/>
+    <circle cx="299" cy="279" r="6.5" fill="#ffffff"/>
+    <circle cx="312" cy="296" r="3" fill="#ffffff" fill-opacity="0.85"/>
+
+    <!-- Playful happy smile (ω / gentle cloud grin) -->
+    <path d="M236 314 Q246 328 256 316 Q266 328 276 314" fill="none" stroke="#1e1b2e" stroke-width="8.5" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+</svg>

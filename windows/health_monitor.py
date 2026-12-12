@@ -1,6 +1,13 @@
-"""Quiet cross-platform system vitals monitor (CPU, RAM, Temp, Battery) using psutil."""
+"""Quiet cross-platform system vitals monitor (CPU, RAM, Temp, Battery) using psutil.
+
+Samples asynchronously on a lightweight daemon worker thread so Windows ACPI/battery
+queries never stall startup or cause UI micro-freezes.
+"""
 
 from __future__ import annotations
+
+import threading
+from typing import Any
 
 import psutil
 from PyQt6.QtCore import QObject, QTimer, pyqtSignal
@@ -8,6 +15,7 @@ from PyQt6.QtCore import QObject, QTimer, pyqtSignal
 
 class HealthMonitor(QObject):
     updated = pyqtSignal()
+    _sample_ready = pyqtSignal(dict)
 
     def __init__(self, parent: QObject | None = None) -> None:
         super().__init__(parent)
@@ -25,11 +33,11 @@ class HealthMonitor(QObject):
         self.battery_percent: int = -1
         self.is_charging: bool = False
 
-        # Prime psutil cpu_percent so first real tick isn't 0
-        try:
-            psutil.cpu_percent(interval=None)
-        except Exception:
-            pass
+        self._primed: bool = False
+        self._in_flight: bool = False
+        self._flight_lock = threading.Lock()
+
+        self._sample_ready.connect(self._apply_sample)
 
         self._timer = QTimer(self)
         self._timer.timeout.connect(self.sample_now)
@@ -42,6 +50,7 @@ class HealthMonitor(QObject):
         cpu_threshold: int,
         ram_threshold: int,
         battery_threshold: int,
+        defer_first_ms: int = 0,
     ) -> None:
         self.enabled = enabled
         self.poll_ms = max(3, int(poll_seconds)) * 1000
@@ -53,7 +62,10 @@ class HealthMonitor(QObject):
         if self.enabled:
             if not self._timer.isActive():
                 self._timer.start()
-            self.sample_now()
+            if defer_first_ms > 0:
+                QTimer.singleShot(defer_first_ms, self.sample_now)
+            else:
+                self.sample_now()
         else:
             self._timer.stop()
             self.updated.emit()
@@ -61,34 +73,80 @@ class HealthMonitor(QObject):
     def sample_now(self) -> None:
         if not self.enabled:
             return
+        with self._flight_lock:
+            if self._in_flight:
+                return
+            self._in_flight = True
+
+        def worker() -> None:
+            try:
+                if not self._primed:
+                    try:
+                        psutil.cpu_percent(interval=None)
+                    except Exception:
+                        pass
+                    self._primed = True
+                data = self._collect_sample()
+                self._sample_ready.emit(data)
+            finally:
+                with self._flight_lock:
+                    self._in_flight = False
+
+        threading.Thread(target=worker, name="KStage-Health", daemon=True).start()
+
+    def _collect_sample(self) -> dict[str, Any]:
         try:
-            self.cpu_percent = int(round(psutil.cpu_percent(interval=None)))
+            cpu_pct = int(round(psutil.cpu_percent(interval=None)))
         except Exception:
-            self.cpu_percent = -1
+            cpu_pct = -1
 
         try:
-            self.ram_percent = int(round(psutil.virtual_memory().percent))
+            ram_pct = int(round(psutil.virtual_memory().percent))
         except Exception:
-            self.ram_percent = -1
+            ram_pct = -1
 
-        self.cpu_temp_c = self._read_temperature()
+        temp_c = self._read_temperature()
 
+        has_batt = False
+        batt_pct = -1
+        charging = False
         try:
             batt = psutil.sensors_battery()
             if batt is not None:
-                self.has_battery = True
-                self.battery_percent = max(0, min(100, int(round(batt.percent))))
-                self.is_charging = bool(batt.power_plugged)
-            else:
-                self.has_battery = False
-                self.battery_percent = -1
-                self.is_charging = False
+                has_batt = True
+                batt_pct = max(0, min(100, int(round(batt.percent))))
+                charging = bool(batt.power_plugged)
         except Exception:
-            self.has_battery = False
-            self.battery_percent = -1
-            self.is_charging = False
+            pass
 
-        self.updated.emit()
+        return {
+            "cpu_percent": cpu_pct,
+            "ram_percent": ram_pct,
+            "cpu_temp_c": temp_c,
+            "has_battery": has_batt,
+            "battery_percent": batt_pct,
+            "is_charging": charging,
+        }
+
+    def _apply_sample(self, data: dict[str, Any]) -> None:
+        if not self.enabled:
+            return
+        prev = (
+            self.cpu_percent, self.ram_percent, self.cpu_temp_c,
+            self.has_battery, self.battery_percent, self.is_charging,
+        )
+        self.cpu_percent = int(data["cpu_percent"])
+        self.ram_percent = int(data["ram_percent"])
+        self.cpu_temp_c = int(data["cpu_temp_c"])
+        self.has_battery = bool(data["has_battery"])
+        self.battery_percent = int(data["battery_percent"])
+        self.is_charging = bool(data["is_charging"])
+        now = (
+            self.cpu_percent, self.ram_percent, self.cpu_temp_c,
+            self.has_battery, self.battery_percent, self.is_charging,
+        )
+        if now != prev:
+            self.updated.emit()
 
     def _read_temperature(self) -> int:
         # Works natively on Linux and on Windows when psutil/thermal drivers expose it

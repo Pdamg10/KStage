@@ -9,13 +9,13 @@ from __future__ import annotations
 
 import datetime
 import sys
+from pathlib import Path
 from typing import Any
 
 from PyQt6.QtCore import QPoint, QRect, QRectF, Qt, QTimer
 from PyQt6.QtGui import QAction, QColor, QFont, QFontMetrics, QIcon, QPainter, QPainterPath, QPen, QPixmap
 from PyQt6.QtWidgets import (
     QApplication,
-    QGraphicsDropShadowEffect,
     QHBoxLayout,
     QLabel,
     QMenu,
@@ -28,14 +28,9 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from config_dialog import ConfigDialog
 from config_store import load_config, safe_hex, save_config, set_windows_autostart
-from free_pet_window import FreePetWindow
 from health_monitor import HealthMonitor
-from media_stage import MediaStageWidget
 from music_bridge import MusicBridge
-from pet_stage import PetStageWidget
-from pixel_pet_canvas import draw_pixel_pet
 
 WEEKDAYS_ES = ["Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado", "Domingo"]
 MONTHS_ES = [
@@ -88,13 +83,83 @@ def _round_pixmap(src: QPixmap, size: int, radius: float, vinyl: bool = False, a
     return out
 
 
-def _build_tray_icon(accent_hex: str = "#c4b5fd") -> QIcon:
+_APP_ICON_CACHE: QIcon | None = None
+
+
+def _resolve_asset_path(filename: str) -> Path | None:
+    candidates: list[Path] = []
+    if getattr(sys, "frozen", False):
+        if hasattr(sys, "_MEIPASS"):
+            candidates.append(Path(getattr(sys, "_MEIPASS")) / "assets" / filename)
+        exe_dir = Path(sys.executable).resolve().parent
+        candidates.append(exe_dir / "_internal" / "assets" / filename)
+        candidates.append(exe_dir / "assets" / filename)
+    here = Path(__file__).resolve().parent
+    candidates.append(here / "assets" / filename)
+    for p in candidates:
+        if p.is_file():
+            return p
+    return None
+
+
+def _load_app_icon(accent_hex: str = "#c4b5fd") -> QIcon:
+    """Load KStage's crisp multi-resolution icon (ICO/PNG) with safe procedural fallback."""
+    global _APP_ICON_CACHE
+    if _APP_ICON_CACHE is not None and not _APP_ICON_CACHE.isNull():
+        return _APP_ICON_CACHE
+    for name in ("kstage.ico", "kstage.png"):
+        p = _resolve_asset_path(name)
+        if p is not None:
+            ic = QIcon(str(p))
+            if not ic.isNull():
+                _APP_ICON_CACHE = ic
+                return ic
+    from pixel_pet_canvas import draw_pixel_pet
+
     pm = QPixmap(64, 64)
     pm.fill(Qt.GlobalColor.transparent)
     p = QPainter(pm)
     draw_pixel_pet(p, QRectF(4, 4, 56, 56), "cat", "happy", False, True, 0, accent_hex)
     p.end()
-    return QIcon(pm)
+    _APP_ICON_CACHE = QIcon(pm)
+    return _APP_ICON_CACHE
+
+
+class _ShadowLabel(QLabel):
+    """Fast direct-painted drop-shadow label (avoids QGraphicsDropShadowEffect CPU blur on Win32 layered windows)."""
+
+    def __init__(self, text: str = "", parent: QWidget | None = None, bottom_pad: int = 0) -> None:
+        super().__init__(text, parent)
+        self._text_color: QColor = QColor("#f8fafc")
+        self._shadow_enabled: bool = True
+        if bottom_pad > 0:
+            self.setContentsMargins(0, 0, 0, bottom_pad)
+
+    def set_appearance(self, color_hex: str, shadow_enabled: bool) -> None:
+        col = QColor(color_hex)
+        sh = bool(shadow_enabled)
+        if col != self._text_color or sh != self._shadow_enabled:
+            self._text_color = col
+            self._shadow_enabled = sh
+            self.update()
+
+    def paintEvent(self, _event) -> None:
+        txt = self.text()
+        if not txt:
+            return
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.TextAntialiasing, True)
+        painter.setFont(self.font())
+        rect = self.contentsRect()
+        align = self.alignment()
+        if self._shadow_enabled:
+            painter.setPen(QColor(0, 0, 0, 140))
+            painter.drawText(rect.translated(0, 2), align, txt)
+            painter.setPen(QColor(0, 0, 0, 55))
+            painter.drawText(rect.translated(1, 1), align, txt)
+        painter.setPen(self._text_color)
+        painter.drawText(rect, align, txt)
+        painter.end()
 
 
 class KStageWindow(QWidget):
@@ -106,9 +171,21 @@ class KStageWindow(QWidget):
         self._drag_offset: QPoint = QPoint()
         self._periodic_peeking: bool = False
         self._stage_widget: QWidget | None = None
-        self._free_pet_window: FreePetWindow | None = None
+        self._free_pet_window: Any = None
         self._active_stage_mode: str = ""
-        self._settings_dialog: ConfigDialog | None = None
+        self._settings_dialog: Any = None
+        self._tray: QSystemTrayIcon | None = None
+        self._startup_finished: bool = False
+
+        # Stylesheet / pixmap caches (prevent full Win32 layered repaints on redundant updates!)
+        self._last_tray_accent: str = ""
+        self._last_tray_menu_key: tuple | None = None
+        self._last_health_css_key: tuple | None = None
+        self._last_health_text: str = ""
+        self._last_music_css_key: tuple | None = None
+        self._last_music_font_key: tuple | None = None
+        self._last_cover_render_key: tuple | None = None
+        self._last_quickbar_key: tuple | None = None
 
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, True)
@@ -116,11 +193,12 @@ class KStageWindow(QWidget):
         self.setMouseTracking(True)
         self._apply_window_flags(initial=True)
 
-        # Core engines
+        # Core engines (lightweight init; heavy threads/WinRT/psutil start AFTER first show!)
         self.health = HealthMonitor(self)
         self.health.updated.connect(self._on_health_updated)
         self.music = MusicBridge(self)
         self.music.changed.connect(self._on_music_updated)
+        self.music.progress_changed.connect(self._on_music_progress)
 
         # Layout
         self._root_layout = QVBoxLayout(self)
@@ -175,14 +253,14 @@ class KStageWindow(QWidget):
         self._time_row = QHBoxLayout()
         self._time_row.setContentsMargins(0, 0, 0, 0)
         self._time_row.setSpacing(5)
-        self._time_label = QLabel("12:00", self._clock_box)
-        self._meridiem_label = QLabel("", self._clock_box)
+        self._time_label = _ShadowLabel("12:00", self._clock_box)
+        self._meridiem_label = _ShadowLabel("", self._clock_box, bottom_pad=6)
         self._time_row.addWidget(self._time_label)
         self._time_row.addWidget(self._meridiem_label, 0, Qt.AlignmentFlag.AlignBottom)
         clk_col.addLayout(self._time_row)
 
-        self._date_label = QLabel("", self._clock_box)
-        self._greeting_label = QLabel("", self._clock_box)
+        self._date_label = _ShadowLabel("", self._clock_box)
+        self._greeting_label = _ShadowLabel("", self._clock_box)
         clk_col.addWidget(self._date_label)
         clk_col.addWidget(self._greeting_label)
         self._root_layout.addWidget(self._clock_box, 0)
@@ -288,19 +366,42 @@ class KStageWindow(QWidget):
         self._peek_hide_timer.setSingleShot(True)
         self._peek_hide_timer.timeout.connect(self._hide_health_peek)
 
-        # System Tray
-        self._tray = QSystemTrayIcon(_build_tray_icon(self.cfg["accentColor"]), self)
-        self._tray.setToolTip("KStage — Desktop Widget")
-        self._rebuild_tray_menu()
-        self._tray.show()
+        # Debounced resize timer so music label eliding doesn't run on every resize pixel
+        self._resize_music_timer = QTimer(self)
+        self._resize_music_timer.setSingleShot(True)
+        self._resize_music_timer.setInterval(60)
+        self._resize_music_timer.timeout.connect(self._refresh_music_ui)
 
-        # Restore saved geometry safely (recover back onto primary screen if disconnected monitor left it off-screen!)
+        # Restore saved geometry & paint clock IMMEDIATELY so win.show() appears right away!
         self.resize(max(260, int(self.cfg["winWidth"])), max(180, int(self.cfg["winHeight"])))
         saved_x = int(self.cfg["winX"])
         saved_y = int(self.cfg["winY"])
         if saved_x >= 0 and saved_y >= 0:
             self._restore_position_safely(saved_x, saved_y)
-        self.apply_config(self.cfg, persist=False)
+
+        cols = self._colors()
+        self._style_clock(cols)
+        self._tick_clock()
+
+        # Defer tray, HealthMonitor, SMTC MusicBridge, QuickBar CSS, and Pet/Media stage until
+        # the event loop paints the initial clock frame (eliminates startup blank wait!).
+        QTimer.singleShot(0, self._finish_startup)
+
+    def _finish_startup(self) -> None:
+        if self._startup_finished:
+            return
+        self._startup_finished = True
+        cols = self._colors()
+
+        # System Tray (official multi-res KStage icon, built ONCE!)
+        self._tray = QSystemTrayIcon(_load_app_icon(cols["accent"]), self)
+        self._last_tray_accent = cols["accent"]
+        self._tray.setToolTip("KStage — Desktop Widget")
+        self._rebuild_tray_menu()
+        self._tray.show()
+
+        self._style_quick_bar(cols)
+        self._configure_engines_and_stage(cols, initial=True)
         QTimer.singleShot(900, lambda: self._trigger_health_peek(6000))
 
     def _restore_position_safely(self, x: int, y: int) -> None:
@@ -325,6 +426,12 @@ class KStageWindow(QWidget):
             self.show()
 
     def _rebuild_tray_menu(self) -> None:
+        if self._tray is None:
+            return
+        menu_key = (self.cfg.get("stageMode"), bool(self.cfg.get("locked", False)))
+        if menu_key == self._last_tray_menu_key:
+            return
+        self._last_tray_menu_key = menu_key
         menu = QMenu()
         act_cfg = QAction("⚙ Configurar KStage...", self)
         act_cfg.triggered.connect(self.open_settings)
@@ -384,12 +491,15 @@ class KStageWindow(QWidget):
             set_windows_autostart(bool(self.cfg.get("startWithWindows", False)))
 
         cols = self._colors()
-        self._tray.setIcon(_build_tray_icon(cols["accent"]))
         self._style_quick_bar(cols)
         self._style_clock(cols)
         self._tick_clock()
+        self._configure_engines_and_stage(cols, initial=False)
+        self._rebuild_tray_menu()
+        self.update()
 
-        # Health monitor
+    def _configure_engines_and_stage(self, cols: dict[str, str], initial: bool = False) -> None:
+        # Health monitor (asynchronous daemon sampling)
         hmode = self.cfg.get("healthDisplayMode", "smart")
         self.health.configure(
             enabled=hmode != "off",
@@ -398,6 +508,7 @@ class KStageWindow(QWidget):
             cpu_threshold=int(self.cfg.get("cpuAlertThreshold", 85)),
             ram_threshold=int(self.cfg.get("ramAlertThreshold", 85)),
             battery_threshold=int(self.cfg.get("batteryAlertThreshold", 20)),
+            defer_first_ms=120 if initial else 0,
         )
         if hmode == "smart" and int(self.cfg.get("healthPeekMinutes", 10)) > 0:
             self._peek_interval_timer.start(max(1, int(self.cfg["healthPeekMinutes"])) * 60000)
@@ -406,7 +517,7 @@ class KStageWindow(QWidget):
             self._periodic_peeking = False
         self._refresh_health_ui()
 
-        # Music bridge
+        # Music bridge (non-blocking background WinRT SMTC thread)
         self.music.configure(
             self.cfg.get("musicPlayerMode", "any"),
             self.cfg.get("musicPreferredPlayer", ""),
@@ -415,11 +526,13 @@ class KStageWindow(QWidget):
 
         # Lazy stage instantiation (0 MB for inactive stages!)
         self._sync_stage_loader(cols)
-        self._rebuild_tray_menu()
-        self.update()
 
     def _style_quick_bar(self, cols: dict[str, str]) -> None:
         active = self.cfg.get("stageMode", "none")
+        qb_key = (active, cols["accent"], cols["music"])
+        if qb_key == self._last_quickbar_key:
+            return
+        self._last_quickbar_key = qb_key
         ac = QColor(cols["accent"])
         for val, btn in self._qb_buttons.items():
             sel = val == active
@@ -436,16 +549,6 @@ class KStageWindow(QWidget):
             f"QPushButton:hover {{ border-color: {cols['accent']}; }}"
         )
 
-    def _apply_shadow(self, widget: QWidget, enabled: bool) -> None:
-        if enabled:
-            eff = QGraphicsDropShadowEffect(widget)
-            eff.setBlurRadius(8)
-            eff.setOffset(0, 2)
-            eff.setColor(QColor(0, 0, 0, 150))
-            widget.setGraphicsEffect(eff)
-        else:
-            widget.setGraphicsEffect(None)
-
     def _style_clock(self, cols: dict[str, str]) -> None:
         show = bool(self.cfg.get("showClock", True))
         self._clock_box.setVisible(show)
@@ -458,41 +561,37 @@ class KStageWindow(QWidget):
             "demibold": QFont.Weight.DemiBold,
             "bold": QFont.Weight.Bold,
         }
+        sh = bool(self.cfg.get("useTextShadow", True))
+
         tf = QFont(self.cfg.get("clockFontFamily") or "Segoe UI")
         tf.setPointSize(int(self.cfg.get("clockFontSize", 48)))
         tf.setWeight(wmap.get(self.cfg.get("fontWeight", "light"), QFont.Weight.Light))
         self._time_label.setFont(tf)
-        self._time_label.setStyleSheet(f"color: {cols['text']};")
+        self._time_label.set_appearance(cols["text"], sh)
 
         mf = QFont(self.cfg.get("clockFontFamily") or "Segoe UI")
         mf.setPointSize(max(10, int(int(self.cfg.get("clockFontSize", 48)) * 0.24)))
         mf.setWeight(QFont.Weight.DemiBold)
         self._meridiem_label.setFont(mf)
-        self._meridiem_label.setStyleSheet(f"color: {cols['greeting']}; padding-bottom: 6px;")
+        self._meridiem_label.set_appearance(cols["greeting"], sh)
 
         ui_fam = self.cfg.get("uiFontFamily") or self.cfg.get("clockFontFamily") or "Segoe UI"
         df = QFont(ui_fam)
         df.setPointSize(int(self.cfg.get("dateFontSize", 13)))
         df.setWeight(QFont.Weight.Medium)
         self._date_label.setFont(df)
-        self._date_label.setStyleSheet(f"color: {cols['date']};")
+        self._date_label.set_appearance(cols["date"], sh)
 
         gf = QFont(ui_fam)
         gf.setPointSize(max(10, int(self.cfg.get("dateFontSize", 13)) - 2))
         self._greeting_label.setFont(gf)
-        self._greeting_label.setStyleSheet(f"color: {cols['greeting']};")
+        self._greeting_label.set_appearance(cols["greeting"], sh)
 
         al = self.cfg.get("clockAlignment", "center")
         qt_al = Qt.AlignmentFlag.AlignLeft if al == "left" else (Qt.AlignmentFlag.AlignRight if al == "right" else Qt.AlignmentFlag.AlignHCenter)
         self._time_row.setAlignment(qt_al)
         self._date_label.setAlignment(qt_al)
         self._greeting_label.setAlignment(qt_al)
-
-        sh = bool(self.cfg.get("useTextShadow", True))
-        self._apply_shadow(self._time_label, sh)
-        self._apply_shadow(self._meridiem_label, sh)
-        self._apply_shadow(self._date_label, sh)
-        self._apply_shadow(self._greeting_label, sh)
 
     def _tick_clock(self) -> None:
         if not self.cfg.get("showClock", True):
@@ -549,13 +648,14 @@ class KStageWindow(QWidget):
                 self.health.mood_state, self.health.cpu_temp_c,
                 self.music.is_music_playing, self.music.is_video_playing,
             )
-        if isinstance(self._stage_widget, PetStageWidget):
-            self._stage_widget.set_live_signals(
-                self.health.mood_state, self.health.cpu_temp_c,
-                self.music.is_music_playing, self.music.is_video_playing,
-            )
-        elif isinstance(self._stage_widget, MediaStageWidget):
-            self._stage_widget.set_on_battery(self.health.on_battery)
+        if self._stage_widget is not None:
+            if self._active_stage_mode == "pet":
+                self._stage_widget.set_live_signals(  # type: ignore[attr-defined]
+                    self.health.mood_state, self.health.cpu_temp_c,
+                    self.music.is_music_playing, self.music.is_video_playing,
+                )
+            elif self._active_stage_mode == "media":
+                self._stage_widget.set_on_battery(self.health.on_battery)  # type: ignore[attr-defined]
 
     def _refresh_health_ui(self) -> None:
         mode = self.cfg.get("healthDisplayMode", "smart")
@@ -578,18 +678,35 @@ class KStageWindow(QWidget):
             items.append(f"BAT{bolt} {self.health.battery_percent}%")
 
         if not show or not items:
-            self._health_pill.setVisible(False)
+            if self._health_pill.isVisible():
+                self._health_pill.setVisible(False)
             return
 
+        txt = "  ·  ".join(items)
+        if txt != self._last_health_text:
+            self._last_health_text = txt
+            self._health_pill.setText(txt)
+
         cols = self._colors()
-        bg = "rgba(62, 20, 28, 170)" if self.health.has_alert else "rgba(15, 18, 31, 145)"
-        border = "#fca5a5" if self.health.has_alert else cols["accent"]
-        self._health_pill.setText("  ·  ".join(items))
-        self._health_pill.setStyleSheet(
-            f"color: {cols['health']}; background: {bg}; border: 1px solid {border}; "
-            f"border-radius: 11px; padding: 3px 12px; font-size: 11px; font-weight: 500;"
-        )
-        self._health_pill.setVisible(True)
+        css_key = (self.health.has_alert, cols["health"], cols["accent"])
+        if css_key != self._last_health_css_key:
+            self._last_health_css_key = css_key
+            bg = "rgba(62, 20, 28, 170)" if self.health.has_alert else "rgba(15, 18, 31, 145)"
+            border = "#fca5a5" if self.health.has_alert else cols["accent"]
+            self._health_pill.setStyleSheet(
+                f"color: {cols['health']}; background: {bg}; border: 1px solid {border}; "
+                f"border-radius: 11px; padding: 3px 12px; font-size: 11px; font-weight: 500;"
+            )
+        if not self._health_pill.isVisible():
+            self._health_pill.setVisible(True)
+
+    def _on_music_progress(self, ratio: float, has_timeline: bool) -> None:
+        """Ultra-lightweight progress-bar-only update (zero QSS repolish, zero pixmap scaling!)."""
+        show_prog = bool(self.cfg.get("musicShowProgressBar", True)) and has_timeline and self._music_bar.isVisible()
+        if self._music_progress.isVisible() != show_prog:
+            self._music_progress.setVisible(show_prog)
+        if show_prog:
+            self._music_progress.setValue(int(round(ratio * 1000)))
 
     def _on_music_updated(self) -> None:
         self._refresh_music_ui()
@@ -598,8 +715,8 @@ class KStageWindow(QWidget):
                 self.health.mood_state, self.health.cpu_temp_c,
                 self.music.is_music_playing, self.music.is_video_playing,
             )
-        if isinstance(self._stage_widget, PetStageWidget):
-            self._stage_widget.set_live_signals(
+        if self._stage_widget is not None and self._active_stage_mode == "pet":
+            self._stage_widget.set_live_signals(  # type: ignore[attr-defined]
                 self.health.mood_state, self.health.cpu_temp_c,
                 self.music.is_music_playing, self.music.is_video_playing,
             )
@@ -667,24 +784,33 @@ class KStageWindow(QWidget):
 
         bg_css = "transparent" if is_transparent else f"rgba({cc.red()}, {cc.green()}, {cc.blue()}, {int(round(bg_op * 255))})"
         bd_css = "none" if is_transparent else f"1px solid rgba({ac.red()}, {ac.green()}, {ac.blue()}, {130 if self.music.is_playing else 55})"
-        self._music_bar.setStyleSheet(
-            f"QWidget#musicCard {{ background: {bg_css}; border: {bd_css}; border-radius: {rad}px; }}"
-            f"QLabel {{ border: none; background: transparent; color: {cols['music']}; }}"
-            f"QPushButton {{ color: {cols['music']}; background: rgba({ac.red()},{ac.green()},{ac.blue()},48); border: none; border-radius: {btn_s // 2}px; }}"
-            f"QPushButton:hover {{ background: rgba({ac.red()},{ac.green()},{ac.blue()},110); }}"
-            f"QProgressBar {{ border: none; background: rgba(255,255,255,30); border-radius: 1px; }}"
-            f"QProgressBar::chunk {{ background: {accent_hex}; border-radius: 1px; }}"
-        )
+        music_css_key = (bg_css, bd_css, rad, cols["music"], accent_hex, btn_s)
+        if music_css_key != self._last_music_css_key:
+            self._last_music_css_key = music_css_key
+            self._music_bar.setStyleSheet(
+                f"QWidget#musicCard {{ background: {bg_css}; border: {bd_css}; border-radius: {rad}px; }}"
+                f"QLabel {{ border: none; background: transparent; color: {cols['music']}; }}"
+                f"QPushButton {{ color: {cols['music']}; background: rgba({ac.red()},{ac.green()},{ac.blue()},48); border: none; border-radius: {btn_s // 2}px; }}"
+                f"QPushButton:hover {{ background: rgba({ac.red()},{ac.green()},{ac.blue()},110); }}"
+                f"QProgressBar {{ border: none; background: rgba(255,255,255,30); border-radius: 1px; }}"
+                f"QProgressBar::chunk {{ background: {accent_hex}; border-radius: 1px; }}"
+            )
 
         ui_fam = self.cfg.get("uiFontFamily") or self.cfg.get("clockFontFamily") or "Segoe UI"
-        tf = QFont(ui_fam)
-        tf.setPointSizeF(9.0 if is_compact else (11.0 if is_large else 10.0))
-        tf.setWeight(QFont.Weight.DemiBold)
-        self._track_label.setFont(tf)
+        font_key = (ui_fam, size_preset)
+        if font_key != self._last_music_font_key:
+            self._last_music_font_key = font_key
+            tf = QFont(ui_fam)
+            tf.setPointSizeF(9.0 if is_compact else (11.0 if is_large else 10.0))
+            tf.setWeight(QFont.Weight.DemiBold)
+            self._track_label.setFont(tf)
 
-        sf = QFont(ui_fam)
-        sf.setPointSizeF(7.8 if is_compact else (9.2 if is_large else 8.5))
-        self._artist_label.setFont(sf)
+            sf = QFont(ui_fam)
+            sf.setPointSizeF(7.8 if is_compact else (9.2 if is_large else 8.5))
+            self._artist_label.setFont(sf)
+
+        tf = self._track_label.font()
+        sf = self._artist_label.font()
 
         show_art = bool(self.cfg.get("musicShowAlbumArt", True))
         show_controls = bool(self.cfg.get("musicShowControls", True))
@@ -693,8 +819,10 @@ class KStageWindow(QWidget):
         avail_text_w = max(80, effective_bar_w - reserved_w)
 
         raw_track = self.music.track or self.music.identity or "Música"
-        self._track_label.setText(QFontMetrics(tf).elidedText(raw_track, Qt.TextElideMode.ElideRight, avail_text_w))
-        self._track_label.setToolTip(raw_track)
+        elided_track = QFontMetrics(tf).elidedText(raw_track, Qt.TextElideMode.ElideRight, avail_text_w)
+        if self._track_label.text() != elided_track:
+            self._track_label.setText(elided_track)
+            self._track_label.setToolTip(raw_track)
 
         show_artist = bool(self.cfg.get("musicShowArtist", True))
         show_album = bool(self.cfg.get("musicShowAlbum", False))
@@ -707,14 +835,18 @@ class KStageWindow(QWidget):
         if show_badge and self.music.identity:
             sub_parts.append(self.music.identity)
         raw_sub = " · ".join(sub_parts)
-        self._artist_label.setText(QFontMetrics(sf).elidedText(raw_sub, Qt.TextElideMode.ElideRight, avail_text_w))
+        elided_sub = QFontMetrics(sf).elidedText(raw_sub, Qt.TextElideMode.ElideRight, avail_text_w)
+        if self._artist_label.text() != elided_sub:
+            self._artist_label.setText(elided_sub)
         self._artist_label.setVisible(bool(sub_parts))
 
         self._controls_box.setVisible(show_controls)
         self._prev_trk_btn.setFixedSize(btn_s, btn_s)
         self._play_trk_btn.setFixedSize(btn_p, btn_p)
         self._next_trk_btn.setFixedSize(btn_s, btn_s)
-        self._play_trk_btn.setText("⏸" if self.music.is_playing else "▶")
+        play_glyph = "⏸" if self.music.is_playing else "▶"
+        if self._play_trk_btn.text() != play_glyph:
+            self._play_trk_btn.setText(play_glyph)
 
         show_prog = bool(self.cfg.get("musicShowProgressBar", True)) and self.music.has_timeline
         self._music_progress.setVisible(show_prog)
@@ -723,18 +855,25 @@ class KStageWindow(QWidget):
 
         self._cover_label.setVisible(show_art)
         if show_art:
-            self._cover_label.setFixedSize(cover_s, cover_s)
-            if self.music.cover_pixmap is not None and not self.music.cover_pixmap.isNull():
-                self._cover_label.setStyleSheet("border: none; background: transparent;")
-                self._cover_label.setPixmap(_round_pixmap(self.music.cover_pixmap, cover_s, cover_r, is_vinyl, accent_hex))
-            else:
-                self._cover_label.setPixmap(QPixmap())
-                self._cover_label.setStyleSheet(
-                    f"background: rgba({ac.red()},{ac.green()},{ac.blue()},48); "
-                    f"border: 1px solid rgba({ac.red()},{ac.green()},{ac.blue()},95); "
-                    f"border-radius: {int(cover_r)}px; color: {accent_hex}; font-size: {12 if is_compact else 15}px;"
-                )
-                self._cover_label.setText("♪")
+            has_cover = self.music.cover_pixmap is not None and not self.music.cover_pixmap.isNull()
+            cover_key = (
+                id(self.music.cover_pixmap) if has_cover else None,
+                cover_s, round(cover_r, 1), is_vinyl, accent_hex, is_compact,
+            )
+            if cover_key != self._last_cover_render_key:
+                self._last_cover_render_key = cover_key
+                self._cover_label.setFixedSize(cover_s, cover_s)
+                if has_cover and self.music.cover_pixmap is not None:
+                    self._cover_label.setStyleSheet("border: none; background: transparent;")
+                    self._cover_label.setPixmap(_round_pixmap(self.music.cover_pixmap, cover_s, cover_r, is_vinyl, accent_hex))
+                else:
+                    self._cover_label.setPixmap(QPixmap())
+                    self._cover_label.setStyleSheet(
+                        f"background: rgba({ac.red()},{ac.green()},{ac.blue()},48); "
+                        f"border: 1px solid rgba({ac.red()},{ac.green()},{ac.blue()},95); "
+                        f"border-radius: {int(cover_r)}px; color: {accent_hex}; font-size: {12 if is_compact else 15}px;"
+                    )
+                    self._cover_label.setText("♪")
 
     def _dock_pet_to_widget(self) -> None:
         self.cfg["petFreeRoam"] = False
@@ -752,6 +891,8 @@ class KStageWindow(QWidget):
         # Manage independent free-roam pet window (0 MB when disabled)
         if want_free_window:
             if self._free_pet_window is None:
+                from free_pet_window import FreePetWindow
+
                 self._free_pet_window = FreePetWindow(bool(self.cfg.get("petAlwaysOnTop", True)))
                 self._free_pet_window.configure_requested.connect(self.open_settings)
                 self._free_pet_window.dock_to_widget_requested.connect(self._dock_pet_to_widget)
@@ -767,18 +908,22 @@ class KStageWindow(QWidget):
             self._free_pet_window.deleteLater()
             self._free_pet_window = None
 
-        # Manage embedded stage widget inside main window
+        # Manage embedded stage widget inside main window (lazy imports -> 0 MB & 0 ms when unused)
         if want_embedded != self._active_stage_mode:
             if self._stage_widget is not None:
-                if isinstance(self._stage_widget, MediaStageWidget):
-                    self._stage_widget.cleanup()
+                if self._active_stage_mode == "media":
+                    self._stage_widget.cleanup()  # type: ignore[attr-defined]
                 self._stage_widget.setParent(None)
                 self._stage_widget.deleteLater()
                 self._stage_widget = None
             self._active_stage_mode = want_embedded
             if want_embedded == "pet":
+                from pet_stage import PetStageWidget
+
                 self._stage_widget = PetStageWidget(self, free_mode=False)
             elif want_embedded == "media":
+                from media_stage import MediaStageWidget
+
                 self._stage_widget = MediaStageWidget(self)
 
         has_embedded = self._stage_widget is not None
@@ -788,14 +933,14 @@ class KStageWindow(QWidget):
             if target_slot.indexOf(self._stage_widget) < 0:
                 target_slot.addWidget(self._stage_widget, 1)
 
-            if isinstance(self._stage_widget, PetStageWidget):
-                self._stage_widget.apply_config(self.cfg, cols["music"], cols["accent"])
-                self._stage_widget.set_live_signals(
+            if self._active_stage_mode == "pet":
+                self._stage_widget.apply_config(self.cfg, cols["music"], cols["accent"])  # type: ignore[attr-defined]
+                self._stage_widget.set_live_signals(  # type: ignore[attr-defined]
                     self.health.mood_state, self.health.cpu_temp_c,
                     self.music.is_music_playing, self.music.is_video_playing,
                 )
-            elif isinstance(self._stage_widget, MediaStageWidget):
-                self._stage_widget.apply_config(self.cfg, cols["music"], cols["accent"], self.health.on_battery)
+            elif self._active_stage_mode == "media":
+                self._stage_widget.apply_config(self.cfg, cols["music"], cols["accent"], self.health.on_battery)  # type: ignore[attr-defined]
 
         # Balance vertical stretch cleanly for clockPosition = top | center | bottom
         top_stage_active = has_embedded and pos == "bottom"
@@ -814,6 +959,8 @@ class KStageWindow(QWidget):
             self._settings_dialog.raise_()
             self._settings_dialog.activateWindow()
             return
+        from config_dialog import ConfigDialog
+
         dlg = ConfigDialog(self.cfg, None)
         dlg.config_applied.connect(lambda c: self.apply_config(c, persist=True))
         self._settings_dialog = dlg
@@ -829,9 +976,10 @@ class KStageWindow(QWidget):
             self._free_pet_window.close()
             self._free_pet_window.deleteLater()
             self._free_pet_window = None
-        if isinstance(self._stage_widget, MediaStageWidget):
-            self._stage_widget.cleanup()
-        self._tray.hide()
+        if self._stage_widget is not None and self._active_stage_mode == "media":
+            self._stage_widget.cleanup()  # type: ignore[attr-defined]
+        if self._tray is not None:
+            self._tray.hide()
         QApplication.quit()
 
     def contextMenuEvent(self, event) -> None:
@@ -856,16 +1004,20 @@ class KStageWindow(QWidget):
             self._quick_bar.raise_()
         self._size_grip.setVisible(not bool(self.cfg.get("locked", False)))
         self._size_grip.raise_()
-        self._refresh_health_ui()
-        self._refresh_music_ui()
+        if self.cfg.get("healthDisplayMode", "smart") in ("smart", "hover"):
+            self._refresh_health_ui()
+        if self.cfg.get("musicVisibility", "active") == "playing":
+            self._refresh_music_ui()
         super().enterEvent(event)
 
     def leaveEvent(self, event) -> None:
         self._hovered = False
         self._quick_bar.setVisible(False)
         self._size_grip.setVisible(False)
-        self._refresh_health_ui()
-        self._refresh_music_ui()
+        if self.cfg.get("healthDisplayMode", "smart") in ("smart", "hover"):
+            self._refresh_health_ui()
+        if self.cfg.get("musicVisibility", "active") == "playing":
+            self._refresh_music_ui()
         super().leaveEvent(event)
 
     def resizeEvent(self, event) -> None:
@@ -877,7 +1029,7 @@ class KStageWindow(QWidget):
         self.cfg["winWidth"] = self.width()
         self.cfg["winHeight"] = self.height()
         if self._music_bar.isVisible():
-            self._refresh_music_ui()
+            self._resize_music_timer.start()
 
     def mousePressEvent(self, event) -> None:
         if event.button() == Qt.MouseButton.LeftButton and not self.cfg.get("locked", False):
@@ -931,8 +1083,16 @@ class KStageWindow(QWidget):
 
 
 def main() -> int:
+    if sys.platform == "win32":
+        try:
+            import ctypes
+
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("org.pham.kstage")
+        except Exception:
+            pass
     app = QApplication(sys.argv)
     app.setApplicationName("KStage")
+    app.setWindowIcon(_load_app_icon())
     app.setQuitOnLastWindowClosed(False)
 
     win = KStageWindow()

@@ -99,10 +99,27 @@ class PetStageWidget(QWidget):
         self._squash_from_x: float = 1.0
         self._squash_from_y: float = 1.0
 
-        # Drag state
+        # Drag state & Win32 high-frequency mouse throttling
         self._last_drag_pos: QPointF = QPointF()
         self._last_drag_t: float = 0.0
+        self._last_drag_paint_t: float = 0.0
+        self._last_screen_check_t: float = 0.0
         self._drag_dist: float = 0.0
+        self._last_notified_pos: tuple[int, int] | None = None
+
+        # Pre-built reusable fonts (zero QFont allocation per 60 FPS paintEvent)
+        self._note_font_big = QFont()
+        self._note_font_big.setPointSize(12)
+        self._note_font_big.setBold(True)
+        self._note_font_small = QFont()
+        self._note_font_small.setPointSize(10)
+        self._note_font_small.setBold(True)
+        self._bubble_font_pixel = QFont("Consolas")
+        self._bubble_font_pixel.setPointSize(9)
+        self._bubble_font_pixel.setBold(True)
+        self._bubble_font_ui = QFont("Segoe UI")
+        self._bubble_font_ui.setPointSize(9)
+        self._bubble_font_ui.setBold(True)
 
         # Custom sprite / GIF loader (lazy)
         self._custom_movie: QMovie | None = None
@@ -219,8 +236,12 @@ class PetStageWidget(QWidget):
         self._ensure_bounds()
         self._notify_world_pos()
 
-    def _notify_world_pos(self) -> None:
-        if self.free_mode:
+    def _notify_world_pos(self, force: bool = False) -> None:
+        if not self.free_mode:
+            return
+        pos_key = (int(round(self.pet_x)), int(round(self.pet_y)))
+        if force or pos_key != self._last_notified_pos:
+            self._last_notified_pos = pos_key
             self.world_pos_changed.emit(self.pet_x, self.pet_y)
 
     @property
@@ -313,6 +334,9 @@ class PetStageWidget(QWidget):
         self.react_to_music = bool(cfg.get("petReactToMusic", True))
         self.show_bubbles = bool(cfg.get("petShowBubbles", True))
         self.ui_font_family = cfg.get("uiFontFamily", "") or ""
+        self._bubble_font_ui = QFont(self.ui_font_family or "Segoe UI")
+        self._bubble_font_ui.setPointSize(9)
+        self._bubble_font_ui.setBold(True)
         self.text_color = QColor(text_hex)
         self.accent_color = QColor(accent_hex)
         if not self.react_to_music:
@@ -330,14 +354,24 @@ class PetStageWidget(QWidget):
         music_playing: bool,
         video_playing: bool = False,
     ) -> None:
+        mp = bool(music_playing)
+        vp = bool(video_playing)
+        if (
+            health_mood == self.health_mood
+            and health_temp_c == self.health_temp_c
+            and mp == self.music_playing
+            and vp == self.video_playing
+        ):
+            return
+
         prev_mood = self.health_mood
         prev_music_active = self.music_mode_active
         prev_video_lock = self.video_activity_lock
 
         self.health_mood = health_mood
         self.health_temp_c = health_temp_c
-        self.music_playing = bool(music_playing)
-        self.video_playing = bool(video_playing)
+        self.music_playing = mp
+        self.video_playing = vp
 
         if prev_mood != health_mood and self.react_to_health and not self.is_lifted and not self.is_airborne:
             if health_mood == "hot":
@@ -429,6 +463,12 @@ class PetStageWidget(QWidget):
 
     def _sync_anim_loop(self) -> None:
         if self._needs_anim_loop():
+            # 60 FPS for active physics/walk/spin/squash; 30 FPS when ONLY floating music notes
+            # (halves Win32 UpdateLayeredWindow overhead with smooth visual drift).
+            fast_motion = self.is_airborne or self._walking or self._spinning or self._squashing
+            target_ms = 16 if fast_motion else 33
+            if self._anim_timer.interval() != target_ms:
+                self._anim_timer.setInterval(target_ms)
             if not self._anim_timer.isActive():
                 self._last_frame_t = time.monotonic()
                 self._anim_timer.start()
@@ -921,15 +961,26 @@ class PetStageWidget(QWidget):
                     self.vx = max(-750.0, min(750.0, self.vx * 0.6 + (dx / dt) * 0.4))
                     self.vy = max(-750.0, min(680.0, self.vy * 0.6 + (dy / dt) * 0.4))
                 if self.free_mode:
-                    self.drag_screen_check.emit(int(round(pos.x())), int(round(pos.y())))
+                    gx_i, gy_i = int(round(pos.x())), int(round(pos.y()))
+                    if not self.world_rect.contains(gx_i, gy_i) or (now - self._last_screen_check_t) >= 0.14:
+                        self._last_screen_check_t = now
+                        self.drag_screen_check.emit(gx_i, gy_i)
                 self.pet_x = max(self.min_x, min(self.max_x, self.pet_x + dx))
                 self.pet_y = max(self.ceiling_y, min(self.floor_y, self.pet_y + dy))
                 if abs(self.vx) > 95.0:
                     self.facing_right = self.vx > 0
                 self.lift_tilt = max(-20.0, min(20.0, -self.vx * 0.022))
-                self._lift_tilt_decay_timer.start()
                 self._last_drag_t = now
-                self._notify_world_pos()
+                self._last_drag_pos = pos
+                # Coalesce Win32 SetWindowPos + layered repaint to ~60 Hz instead of raw 500-1000 Hz mouse flood
+                if (now - self._last_drag_paint_t) >= 0.014:
+                    self._last_drag_paint_t = now
+                    if abs(self.lift_tilt) > 0.1:
+                        self._lift_tilt_decay_timer.start()
+                    self._notify_world_pos()
+                    self.update()
+                event.accept()
+                return
             self._last_drag_pos = pos
             self.update()
             event.accept()
@@ -965,6 +1016,7 @@ class PetStageWidget(QWidget):
                     self._bubble_hide_timer.stop()
                 self.is_thrown = True
                 self.is_airborne = True
+                self._notify_world_pos(force=True)
                 self._sync_anim_loop()
             self.update()
             event.accept()
@@ -1077,20 +1129,14 @@ class PetStageWidget(QWidget):
                 painter.save()
                 painter.translate(nx, ny)
                 painter.rotate(-n["tilt"] * 0.55 + n["tilt"] * 1.55 * prog)
-                nf = QFont()
-                nf.setPointSize(12 if idx % 2 == 0 else 10)
-                nf.setBold(True)
-                painter.setFont(nf)
+                painter.setFont(self._note_font_big if idx % 2 == 0 else self._note_font_small)
                 painter.setPen(col)
                 painter.drawText(QRectF(-10, -10, 20, 20), Qt.AlignmentFlag.AlignCenter, n["glyph"])
                 painter.restore()
 
         # 4. Speech bubble (pixel-retro for pixel pets, soft pill for vector Kumo)
         if self.show_bubbles and self.bubble_text:
-            bf = QFont("Consolas" if self.is_pixel_avatar else (self.ui_font_family or "Segoe UI"))
-            bf.setPointSize(9)
-            bf.setBold(True)
-            painter.setFont(bf)
+            painter.setFont(self._bubble_font_pixel if self.is_pixel_avatar else self._bubble_font_ui)
             fm = painter.fontMetrics()
             tw = fm.horizontalAdvance(self.bubble_text)
             th = fm.height()

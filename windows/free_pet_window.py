@@ -77,6 +77,8 @@ class FreePetWindow(QWidget):
         return QRect(0, 0, 1280, 720)
 
     def _on_drag_screen_check(self, gx: int, gy: int) -> None:
+        if self._current_screen_rect is not None and self._current_screen_rect.contains(gx, gy):
+            return
         sc = QApplication.screenAt(QPoint(gx, gy))
         if sc is None:
             return

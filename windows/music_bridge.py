@@ -121,7 +121,9 @@ def classify_media_kind(app_id: str, track: str, album: str, playback_type: int 
 
 class MusicBridge(QObject):
     changed = pyqtSignal()
+    progress_changed = pyqtSignal(float, bool)
     _state_ready = pyqtSignal(dict)
+    _loop_started = pyqtSignal(bool)
 
     def __init__(self, parent: QObject | None = None) -> None:
         super().__init__(parent)
@@ -142,27 +144,21 @@ class MusicBridge(QObject):
         # Reactive media classification for PetStage ("none" | "music" | "video")
         self.pet_media_kind: str = "none"
 
-        self._smtc_available = False
-        self._in_flight = False
+        self._smtc_available: bool = False
+        self._smtc_init_started: bool = False
+        self._in_flight: bool = False
         self._flight_lock = threading.Lock()
         self._last_thumb_key: str = ""
+        self._last_media_sig: tuple[str, str, str, str] | None = None
         self._last_error_key: str = ""
 
-        # Persistent background asyncio event loop (zero thread/apartment churn on Windows!)
+        # Persistent background asyncio event loop (lazy-initialized off the GUI thread -> 0 ms startup cost!)
         self._loop: asyncio.AbstractEventLoop | None = None
         self._loop_thread: threading.Thread | None = None
         self._session_manager: Any = None
 
-        if sys.platform == "win32":
-            try:
-                import winrt.windows.media.control  # type: ignore  # noqa: F401
-                self._smtc_available = True
-                self._ensure_loop_thread()
-            except Exception as exc:
-                self._smtc_available = False
-                self._log_error("smtc_import", exc)
-
         self._state_ready.connect(self._apply_state)
+        self._loop_started.connect(self._on_loop_started)
 
         self._poll_timer = QTimer(self)
         self._poll_timer.setInterval(1500)
@@ -183,15 +179,24 @@ class MusicBridge(QObject):
             pass
 
     def _ensure_loop_thread(self) -> None:
-        if self._loop is not None and self._loop_thread is not None and self._loop_thread.is_alive():
+        if sys.platform != "win32":
             return
-        ready = threading.Event()
+        if self._smtc_init_started:
+            return
+        self._smtc_init_started = True
 
         def runner() -> None:
+            try:
+                import winrt.windows.media.control  # type: ignore  # noqa: F401
+            except Exception as exc:
+                self._log_error("smtc_import", exc)
+                self._loop_started.emit(False)
+                return
             loop = asyncio.new_event_loop()
             asyncio.set_event_loop(loop)
             self._loop = loop
-            ready.set()
+            self._smtc_available = True
+            self._loop_started.emit(True)
             try:
                 loop.run_forever()
             finally:
@@ -200,7 +205,15 @@ class MusicBridge(QObject):
         t = threading.Thread(target=runner, name="KStage-SMTC", daemon=True)
         t.start()
         self._loop_thread = t
-        ready.wait(timeout=2.0)
+
+    def _on_loop_started(self, ok: bool) -> None:
+        self._smtc_available = ok
+        if not ok or self.player_mode == "off":
+            self._poll_timer.stop()
+            return
+        if not self._poll_timer.isActive():
+            self._poll_timer.start()
+        self._poll_tick()
 
     @property
     def is_music_playing(self) -> bool:
@@ -213,7 +226,14 @@ class MusicBridge(QObject):
     def configure(self, mode: str, preferred_player: str) -> None:
         self.player_mode = mode or "any"
         self.preferred_player = (preferred_player or "").strip().lower()
-        if self.player_mode == "off" or not self._smtc_available:
+        if self.player_mode == "off" or sys.platform != "win32":
+            self._poll_timer.stop()
+            self._clear_state()
+            return
+        if not self._smtc_init_started:
+            self._ensure_loop_thread()
+            return
+        if not self._smtc_available:
             self._poll_timer.stop()
             self._clear_state()
             return
@@ -235,6 +255,7 @@ class MusicBridge(QObject):
         self.cover_pixmap = None
         self.pet_media_kind = "none"
         self._last_thumb_key = ""
+        self._last_media_sig = None
         if changed:
             self.changed.emit()
 
@@ -267,11 +288,12 @@ class MusicBridge(QObject):
     def _apply_state(self, state: dict[str, Any]) -> None:
         if self.player_mode == "off":
             return
-        prev = (
+        prev_meta = (
             self.has_player, self.is_playing, self.is_paused, self.track,
-            self.artist, self.album, self.identity, round(self.progress_ratio, 3),
-            self.has_timeline, self.pet_media_kind,
+            self.artist, self.album, self.identity, self.pet_media_kind,
         )
+        prev_prog = (round(self.progress_ratio, 3), self.has_timeline)
+
         self.has_player = bool(state.get("has_player", False))
         self.is_playing = bool(state.get("is_playing", False))
         self.is_paused = bool(state.get("is_paused", False))
@@ -283,25 +305,29 @@ class MusicBridge(QObject):
         self.has_timeline = bool(state.get("has_timeline", False))
         self.pet_media_kind = str(state.get("pet_media_kind", "none"))
 
-        thumb_bytes = state.get("thumb_bytes")
-        thumb_key = f"{self.track}|{self.artist}|{len(thumb_bytes) if thumb_bytes else 0}"
-        if thumb_key != self._last_thumb_key:
-            self._last_thumb_key = thumb_key
-            if thumb_bytes:
-                pm = QPixmap()
-                self.cover_pixmap = pm if pm.loadFromData(thumb_bytes) else None
-            else:
-                self.cover_pixmap = None
-            self.changed.emit()
-            return
+        cover_changed = False
+        if not state.get("thumb_unchanged", False):
+            thumb_bytes = state.get("thumb_bytes")
+            thumb_key = f"{self.track}|{self.artist}|{len(thumb_bytes) if thumb_bytes else 0}"
+            if thumb_key != self._last_thumb_key:
+                self._last_thumb_key = thumb_key
+                if thumb_bytes:
+                    pm = QPixmap()
+                    self.cover_pixmap = pm if pm.loadFromData(thumb_bytes) else None
+                else:
+                    self.cover_pixmap = None
+                cover_changed = True
 
-        now = (
+        now_meta = (
             self.has_player, self.is_playing, self.is_paused, self.track,
-            self.artist, self.album, self.identity, round(self.progress_ratio, 3),
-            self.has_timeline, self.pet_media_kind,
+            self.artist, self.album, self.identity, self.pet_media_kind,
         )
-        if now != prev:
+        now_prog = (round(self.progress_ratio, 3), self.has_timeline)
+
+        if cover_changed or now_meta != prev_meta:
             self.changed.emit()
+        elif now_prog != prev_prog:
+            self.progress_changed.emit(self.progress_ratio, self.has_timeline)
 
     def _safe_sessions(self, manager: Any) -> list[Any]:
         try:
@@ -418,6 +444,7 @@ class MusicBridge(QObject):
         manager = await self._get_manager()
         session = self._pick_session(manager)
         if session is None:
+            self._last_media_sig = None
             return {"has_player": False, "pet_media_kind": "none"}
 
         pb = session.get_playback_info()
@@ -463,7 +490,16 @@ class MusicBridge(QObject):
         except Exception:
             pass
 
-        thumb_bytes = await self._read_thumbnail_bytes(props.thumbnail if props else None)
+        # Read album art stream ONLY when track/artist/album/app actually changes
+        # (eliminates up to 2.5 MB WinRT IRandomAccessStream reads every 1.5 seconds!)
+        media_sig = (raw_app_id, track, artist, album)
+        if media_sig == self._last_media_sig:
+            thumb_unchanged = True
+            thumb_bytes = b""
+        else:
+            self._last_media_sig = media_sig
+            thumb_unchanged = False
+            thumb_bytes = await self._read_thumbnail_bytes(props.thumbnail if props else None)
 
         return {
             "has_player": True,
@@ -475,6 +511,7 @@ class MusicBridge(QObject):
             "identity": identity,
             "progress_ratio": progress_ratio,
             "has_timeline": has_timeline,
+            "thumb_unchanged": thumb_unchanged,
             "thumb_bytes": thumb_bytes,
             "pet_media_kind": pet_media_kind,
         }

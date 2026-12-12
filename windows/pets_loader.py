@@ -16,9 +16,12 @@ _CATALOG_CACHE: list[dict[str, Any]] | None = None
 
 def _resolve_catalog_json() -> Path:
     candidates: list[Path] = []
-    if getattr(sys, "frozen", False) and hasattr(sys, "_MEIPASS"):
-        meipass = Path(getattr(sys, "_MEIPASS"))
-        candidates.append(meipass / "pets_catalog.json")
+    if getattr(sys, "frozen", False):
+        if hasattr(sys, "_MEIPASS"):
+            candidates.append(Path(getattr(sys, "_MEIPASS")) / "pets_catalog.json")
+        exe_dir = Path(sys.executable).resolve().parent
+        candidates.append(exe_dir / "_internal" / "pets_catalog.json")
+        candidates.append(exe_dir / "pets_catalog.json")
     here = Path(__file__).resolve().parent
     candidates.append(here / "pets_catalog.json")
     for p in candidates:

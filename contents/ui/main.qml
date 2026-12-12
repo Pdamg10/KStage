@@ -10,6 +10,7 @@ PlasmoidItem {
 
     // Transparent desktop stage (no Plasma frame unless configured by the user)
     Plasmoid.backgroundHints: PlasmaCore.Types.NoBackground
+    Plasmoid.icon: Plasmoid.file("icons", "kstage.svg") || "org.pham.widget"
     preferredRepresentation: fullRepresentation
 
     fullRepresentation: Item {

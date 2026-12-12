@@ -31,6 +31,15 @@ from config_store import safe_hex
 from pets_loader import get_pet_by_id, list_categories, list_pet_options
 from pixel_pet_canvas import PetPreviewWidget
 
+_FONT_FAMILIES_CACHE: list[str] | None = None
+
+
+def _get_font_families() -> list[str]:
+    global _FONT_FAMILIES_CACHE
+    if _FONT_FAMILIES_CACHE is None:
+        _FONT_FAMILIES_CACHE = sorted(QFontDatabase.families())
+    return _FONT_FAMILIES_CACHE
+
 COLOR_PRESETS = [
     ("Lavanda", "#f8fafc", "#e9d5ff", "#c4b5fd", "#f1f5f9", "#f8fafc", "#c4b5fd"),
     ("Cian Neón", "#f0f9ff", "#bae6fd", "#67e8f9", "#e0f2fe", "#f0f9ff", "#67e8f9"),
@@ -200,7 +209,7 @@ class ConfigDialog(QDialog):
 
         self.clock_font_combo = QComboBox()
         self.clock_font_combo.addItem("Fuente del sistema (predeterminada)", "")
-        for fam in sorted(QFontDatabase.families()):
+        for fam in _get_font_families():
             self.clock_font_combo.addItem(fam, fam)
 
         self.clock_size_spin = QSpinBox()
@@ -268,7 +277,7 @@ class ConfigDialog(QDialog):
 
         self.ui_font_combo = QComboBox()
         self.ui_font_combo.addItem("Misma del reloj / sistema", "")
-        for fam in sorted(QFontDatabase.families()):
+        for fam in _get_font_families():
             self.ui_font_combo.addItem(fam, fam)
 
         # Palettes grid (14 curated themes)

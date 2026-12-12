@@ -13,7 +13,7 @@
         "FormFactors": [
             "desktop"
         ],
-        "Icon": "preferences-desktop-theme",
+        "Icon": "org.pham.widget",
         "Id": "org.pham.widget",
         "License": "MIT",
         "Name": "KStage",

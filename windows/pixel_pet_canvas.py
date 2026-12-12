@@ -2,11 +2,33 @@
 
 from __future__ import annotations
 
+from collections import OrderedDict
+
 from PyQt6.QtCore import QRectF, Qt
-from PyQt6.QtGui import QColor, QFont, QPainter, QPen
+from PyQt6.QtGui import QColor, QFont, QPainter, QPen, QPixmap
 from PyQt6.QtWidgets import QWidget
 
 from pets_loader import get_pet_by_id
+
+# LRU cache of rendered 18x18 pixel-art QPixmaps -> turns ~250 Python fillRect + QColor calls
+# per frame into 1 single painter.drawPixmap() blit (massive win on Win32 layered windows).
+_SPRITE_CACHE: OrderedDict[tuple, QPixmap] = OrderedDict()
+_SPRITE_CACHE_MAX = 96
+
+# Reusable cached QColors for fixed accent/expression pixels
+_STATIC_COLORS: dict[str, QColor] = {}
+
+
+def _qcolor(hex_str: str) -> QColor:
+    c = _STATIC_COLORS.get(hex_str)
+    if c is None:
+        c = QColor(hex_str)
+        _STATIC_COLORS[hex_str] = c
+    return c
+
+
+def clear_sprite_cache() -> None:
+    _SPRITE_CACHE.clear()
 
 
 def _hex_lum(color: QColor) -> float:
@@ -49,23 +71,54 @@ def draw_pixel_pet(
     origin_x = int(rect.x() + (rect.width() - grid_w * cell) / 2)
     origin_y = int(rect.y() + (rect.height() - grid_h * cell) / 2)
 
-    accent_col = QColor(accent_hex)
+    expr = expression or "idle"
+    watching_active = expr == "watching"
+    dancing_active = is_dancing and expr == "music"
+    eff_blink = bool(is_blinking) and (expr in ("idle", "curious") or watching_active)
+    eff_walk = walk_step if (not watching_active and not dancing_active) else 0
+    eff_hp = bool(wearing_headphones or expr == "music")
+    eff_dance = (dance_move % 4, dance_beat % 4) if dancing_active else None
+    eff_tablet = (abs(tablet_frame) % 36) if watching_active else -1
+
+    cache_key = (
+        pet.get("id", species_id),
+        cell,
+        expr,
+        eff_blink,
+        bool(facing_right),
+        eff_walk,
+        accent_hex,
+        eff_hp,
+        eff_dance,
+        eff_tablet,
+    )
+    cached_pm = _SPRITE_CACHE.get(cache_key)
+    if cached_pm is not None:
+        _SPRITE_CACHE.move_to_end(cache_key)
+        painter.drawPixmap(origin_x, origin_y, cached_pm)
+        return
+
+    pm = QPixmap(grid_w * cell, grid_h * cell)
+    pm.fill(Qt.GlobalColor.transparent)
+    sp = QPainter(pm)
+    sp.setRenderHint(QPainter.RenderHint.Antialiasing, False)
+
+    accent_col = _qcolor(accent_hex)
+    resolved_pal: dict[str, QColor] = {}
+    for k, v in palette.items():
+        if v:
+            resolved_pal[k] = accent_col if v == "ACCENT" else _qcolor(v)
 
     def resolve_col(ch: str) -> QColor | None:
         if not ch or ch == ".":
             return None
-        val = palette.get(ch)
-        if not val:
-            return None
-        if val == "ACCENT":
-            return accent_col
-        return QColor(val)
+        return resolved_pal.get(ch)
 
     def draw_canvas_px(cx: int, cy: int, col: QColor | None) -> None:
         if col is None or cx < 0 or cx >= grid_w or cy < 0 or cy >= grid_h:
             return
         rx = cx if facing_right else (grid_w - 1 - cx)
-        painter.fillRect(origin_x + rx * cell, origin_y + cy * cell, cell, cell, col)
+        sp.fillRect(rx * cell, cy * cell, cell, cell, col)
 
     def draw_sprite_px(sx: int, sy: int, col: QColor | None) -> None:
         draw_canvas_px(sx + pad_x, sy + pad_y, col)
@@ -92,13 +145,9 @@ def draw_pixel_pet(
                     return c
         return resolve_col("1") or QColor("#f8fafc")
 
-    expr = expression or "idle"
-    outline_col = QColor(palette.get("o", "#1e1b2e"))
+    outline_col = _qcolor(palette.get("o", "#1e1b2e"))
     base_eye_col = resolve_col("e") or outline_col
-    primary_col = resolve_col("1") or QColor("#f8fafc")
-
-    watching_active = expr == "watching"
-    dancing_active = is_dancing and expr == "music"
+    primary_col = resolve_col("1") or _qcolor("#f8fafc")
 
     body_shift_x = 0
     body_shift_y = 0
@@ -478,6 +527,12 @@ def draw_pixel_pet(
         draw_canvas_px(14, 15, outline_col)
         draw_canvas_px(13, 14, primary_col)
         draw_canvas_px(13, 15, primary_col)
+
+    sp.end()
+    _SPRITE_CACHE[cache_key] = pm
+    if len(_SPRITE_CACHE) > _SPRITE_CACHE_MAX:
+        _SPRITE_CACHE.popitem(last=False)
+    painter.drawPixmap(origin_x, origin_y, pm)
 
 
 def draw_vector_kumo(
