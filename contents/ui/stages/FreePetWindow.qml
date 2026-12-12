@@ -23,6 +23,7 @@ Window {
     property string healthMood: "calm"
     property int healthTempC: -1
     property bool musicPlaying: false
+    property bool videoPlaying: false
 
     property string uiFontFamily: ""
     property color textColor: "#f8fafc"
@@ -150,6 +151,7 @@ Window {
         healthMood: petWin.healthMood
         healthTempC: petWin.healthTempC
         musicPlaying: petWin.musicPlaying
+        videoPlaying: petWin.videoPlaying
         uiFontFamily: petWin.uiFontFamily
         textColor: petWin.textColor
         accentColor: petWin.accentColor
@@ -175,7 +177,7 @@ Window {
         width: overlayW
         height: overlayH
         color: "transparent"
-        visible: petStage.initializedPos && !petWin.isFullScreenCanvas && !petStage.isLifted && !petStage.isThrown && (hasBubble || overlayBubble.opacity > 0.01 || hasNotes)
+        visible: petStage.initializedPos && !petWin.isFullScreenCanvas && !petWin.surfaceIsFullScreen && !petStage.isLifted && !petStage.isThrown && (hasBubble || overlayBubble.opacity > 0.01 || hasNotes)
         flags: petWin.isWayland
             ? (Qt.FramelessWindowHint | Qt.WindowDoesNotAcceptFocus | Qt.WindowTransparentForInput)
             : (Qt.FramelessWindowHint | Qt.Tool | Qt.WindowDoesNotAcceptFocus | Qt.WindowTransparentForInput)
@@ -211,7 +213,7 @@ Window {
             implicitHeight: overlayBubbleLabel.implicitHeight + 8
             radius: petStage.isPixelAvatar ? 3 : Math.round(implicitHeight / 2)
             x: Math.max(4, Math.min(effectsWin.width - width - 4, Math.round(effectsWin.petCenterX - width / 2)))
-            y: Math.max(2, effectsWin.height - height - 10 + petStage.grooveOffsetY + petStage.walkBobY)
+            y: Math.max(2, effectsWin.height - height - 14 + petStage.grooveOffsetY + petStage.walkBobY)
             z: 10
             color: Qt.rgba(0.06, 0.07, 0.13, petStage.isPixelAvatar ? 0.88 : 0.78)
             border.width: petStage.isPixelAvatar ? 2 : 1
@@ -219,8 +221,8 @@ Window {
 
             Behavior on opacity {
                 NumberAnimation {
-                    duration: 180
-                    easing.type: Easing.OutCubic
+                    duration: 60
+                    easing.type: Easing.OutQuad
                 }
             }
 

@@ -28,6 +28,7 @@ Item {
     property string healthMood: "calm" // "calm" | "charging" | "heavy" | "hot" | "low_battery"
     property int healthTempC: -1
     property bool musicPlaying: false
+    property bool videoPlaying: false
 
     property string uiFontFamily: ""
     property color textColor: "#f8fafc"
@@ -43,6 +44,7 @@ Item {
     property bool isLifted: false
     property bool isAirborne: false
     property bool isThrown: false
+    property bool landedBubbleShown: false
     property bool facingRight: true
     property bool isBlinking: false
     property real liftTilt: 0
@@ -57,6 +59,18 @@ Item {
     property real spinAngle: 0
     property real spinScale: 1.0
     property real grooveOffsetY: 0
+    property real danceTilt: 0
+    Behavior on danceTilt {
+        NumberAnimation {
+            duration: 110
+            easing.type: Easing.OutQuad
+        }
+    }
+    property int danceMove: 0
+    property int danceBeat: 0
+    property int danceCycleCount: 0
+    property bool danceBurstActive: false
+    property int tabletFrame: 0
     property real walkBobY: 0
     property real dropPeakY: 0
     property int walkStep: 0
@@ -88,10 +102,19 @@ Item {
 
     readonly property bool wearingHeadphones: reactToMusic && musicPlaying
     readonly property bool showMusicNotes: reactToMusic && musicPlaying && !isLifted
-    readonly property bool isGrooving: showMusicNotes && !isGrabbed && !isAirborne && !wanderMoveAnim.running && reactionState === "none"
+    readonly property bool musicModeActive: reactToMusic && musicPlaying
+    readonly property bool videoActivityLock: reactToMusic && videoPlaying && !musicPlaying
+    // While music plays with autoWander enabled, combine brief dance bursts with roaming & random expressions!
+    readonly property bool isDancing: showMusicNotes && (danceBurstActive || !autoWander) && !isGrabbed && !isAirborne && !wanderMoveAnim.running && reactionState === "none"
+    readonly property bool isGrooving: isDancing
+    readonly property bool isWatchingVideo: videoActivityLock && !isGrabbed && !isLifted && !isAirborne && !wanderMoveAnim.running && reactionState === "none"
+    // Render speech bubble directly inside PetStage in embedded mode OR while freeMode covers the full screen
+    // (gives 0ms instant "¡plop!" on landing impact with zero shrinkDelayTimer lag!)
+    readonly property bool showInlineBubble: renderFloatingEffects || (freeMode && surfaceIsFullScreen)
 
     readonly property string effectiveExpression: {
         if (isLifted) return "lifted"
+        if (reactionState === "landed") return "landed"
         if (isThrown && isAirborne) return "falling"
         if (reactionState !== "none") return reactionState
         if (isAirborne) return "excited"
@@ -100,8 +123,44 @@ Item {
             if (healthMood === "low_battery") return "low_battery"
             if (healthMood === "heavy") return "heavy"
         }
-        if (isGrooving) return "music"
+        if (isDancing) return "music"
+        if (isWatchingVideo) return "watching"
         return "idle"
+    }
+
+    function startDanceBurst(durationMs) {
+        if (!musicModeActive || isGrabbed || isLifted || isAirborne || reactionState !== "none") return
+        if (reactToHealth && (healthMood === "hot" || healthMood === "low_battery")) return
+        danceBurstActive = true
+        if (wanderMoveAnim.running) {
+            wanderMoveAnim.stop()
+        }
+        danceMove = (danceMove + 1 + Math.floor(Math.random() * 3)) % 4
+        danceBeat = 0
+        danceCycleCount = 0
+        danceBurstTimer.interval = durationMs || (9500 + Math.floor(Math.random() * 6000))
+        danceBurstTimer.restart()
+    }
+
+    onMusicModeActiveChanged: {
+        if (musicModeActive) {
+            if (!isGrabbed && !isLifted && !isAirborne && reactionState === "none") {
+                startDanceBurst(10500)
+            }
+        } else {
+            danceBurstActive = false
+            danceBurstTimer.stop()
+        }
+    }
+
+    onVideoActivityLockChanged: {
+        if (videoActivityLock) {
+            danceBurstActive = false
+            danceBurstTimer.stop()
+            if (wanderMoveAnim.running) {
+                wanderMoveAnim.stop()
+            }
+        }
     }
 
     function toFileUrl(rawPath) {
@@ -339,6 +398,7 @@ Item {
             vy = -(225 + Math.random() * 75)
         }
         dropPeakY = petY
+        landedBubbleShown = false
         triggerSquash(0.86, 1.16)
         isAirborne = true
     }
@@ -349,7 +409,12 @@ Item {
     onWorldHeightChanged: ensureBounds()
     onPetSizeChanged: ensureBounds()
     onFloorMarginChanged: ensureBounds()
-    Component.onCompleted: ensureBounds()
+    Component.onCompleted: {
+        ensureBounds()
+        if (musicModeActive) {
+            startDanceBurst(10500)
+        }
+    }
 
     onHealthMoodChanged: {
         if (!reactToHealth || isLifted || isAirborne) return
@@ -400,6 +465,16 @@ Item {
             if (root.petY >= root.floorY) {
                 root.petY = root.floorY
                 const impact = Math.abs(root.vy)
+                const fallDistance = root.floorY - root.dropPeakY
+
+                // Trigger "¡plop!" immediately on the very first floor impact (no bounce or window-shrink delay!)
+                if (!root.landedBubbleShown && fallDistance > 55 && root.reactionState === "none") {
+                    root.landedBubbleShown = true
+                    root.reactionState = "landed"
+                    root.showBubble("¡plop!", 1500)
+                    reactionResetTimer.interval = 1250
+                    reactionResetTimer.restart()
+                }
 
                 if (impact > 210) {
                     const squashRatio = Math.min(0.14, impact / 3600)
@@ -407,19 +482,15 @@ Item {
                     root.vy = -impact * 0.36
                     root.vx = root.vx * 0.72
                 } else {
-                    const fallDistance = root.floorY - root.dropPeakY
                     root.vy = 0
                     root.vx = 0
                     root.isAirborne = false
                     root.isThrown = false
                     root.liftTilt = 0
+                    root.landedBubbleShown = false
 
-                    if (fallDistance > 55 && root.reactionState === "none") {
+                    if (fallDistance > 55 && root.reactionState === "landed") {
                         root.triggerSquash(1.08, 0.92)
-                        root.reactionState = "landed"
-                        root.showBubble("¡plop!", 1400)
-                        reactionResetTimer.interval = 1100
-                        reactionResetTimer.restart()
                     } else {
                         root.triggerSquash(1.04, 0.96)
                     }
@@ -491,24 +562,24 @@ Item {
         }
     }
 
-    // Gentle rhythmic bounce ONLY while music is actively playing
+    // Gentle rhythmic bounce ONLY for non-pixel avatars (pixel-art pets use crisp integer 1:1 dance steps!)
     SequentialAnimation {
         id: musicGrooveAnim
-        running: root.isGrooving
+        running: root.isDancing && !root.isPixelAvatar
         loops: Animation.Infinite
 
         NumberAnimation {
             target: root
             property: "grooveOffsetY"
             to: root.freeMode ? -3 : -7
-            duration: 280
+            duration: 235
             easing.type: Easing.OutQuad
         }
         NumberAnimation {
             target: root
             property: "grooveOffsetY"
             to: 0
-            duration: 280
+            duration: 235
             easing.type: Easing.InQuad
         }
 
@@ -516,6 +587,60 @@ Item {
             if (!running) {
                 root.grooveOffsetY = 0
             }
+        }
+    }
+
+    // Discrete 8-bit pixel-art dance choreographer (4 moves x 4 beats, ~4.25 Hz -> ultra-low CPU, 0 FPS at rest!)
+    Timer {
+        id: danceTimer
+        interval: 235
+        repeat: true
+        running: root.isDancing
+        onTriggered: {
+            root.danceBeat = (root.danceBeat + 1) % 4
+            if (root.danceBeat === 0) {
+                root.danceCycleCount += 1
+                if (root.danceCycleCount % 2 === 0) {
+                    root.danceMove = (root.danceMove + 1) % 4
+                }
+            }
+            // Move 1 performs rhythmic left/right turn-hops
+            if (root.danceMove === 1 && (root.danceBeat === 0 || root.danceBeat === 2)) {
+                root.facingRight = !root.facingRight
+            }
+            // Subtle tilt sway ONLY for non-pixel avatars (keeps 1:1 pixel-art pixels razor-sharp and unrotated!)
+            if (!root.isPixelAvatar) {
+                root.danceTilt = (root.danceBeat === 0) ? -5.5 : ((root.danceBeat === 2) ? 5.5 : 0)
+            } else {
+                root.danceTilt = 0
+            }
+        }
+        onRunningChanged: {
+            if (!running) {
+                root.danceBeat = 0
+                root.danceTilt = 0
+            }
+        }
+    }
+
+    // One-shot burst timer so the pet stops to dance for ~9.5–15.5s, then resumes roaming & random expressions!
+    Timer {
+        id: danceBurstTimer
+        interval: 11000
+        repeat: false
+        onTriggered: {
+            root.danceBurstActive = false
+        }
+    }
+
+    // Cozy 8-bit pixel-art tablet mini-show ticker (~2.6 FPS ONLY while watching a video; 0 FPS otherwise!)
+    Timer {
+        id: tabletAnimTimer
+        interval: 380
+        repeat: true
+        running: root.isWatchingVideo
+        onTriggered: {
+            root.tabletFrame = (root.tabletFrame + 1) % 36
         }
     }
 
@@ -530,10 +655,15 @@ Item {
             if (!running) {
                 root.walkStep = 0
                 root.walkBobY = 0
-                // Frequently show an expressive face upon arriving at a new spot
+                // On arrival: mix dance bursts (while music plays) and spontaneous expressions!
                 if (root.autoWander && !root.isGrabbed && !root.isLifted && !root.isAirborne
-                    && root.reactionState === "none" && Math.random() < 0.48) {
-                    root.triggerSpontaneousAction(true)
+                    && !root.videoActivityLock && !root.danceBurstActive && root.reactionState === "none") {
+                    const r = Math.random()
+                    if (root.musicModeActive && r < 0.42) {
+                        root.startDanceBurst()
+                    } else if (r < 0.66) {
+                        root.triggerSpontaneousAction(true)
+                    }
                 }
             }
         }
@@ -593,28 +723,40 @@ Item {
         }
     }
 
-    // Autonomous AI scheduler: strolls across the zone, hops playfully, & makes spontaneous expressions
-    // Strict Idle = 0 FPS between discrete actions
+    // Autonomous AI scheduler: strolls across the zone, hops playfully, makes spontaneous expressions,
+    // and mixes in pixel-art dance bursts while music plays (paused only during active dance burst or video-tablet mode)
     Timer {
         id: wanderTimer
         interval: 2600
         repeat: true
-        running: root.autoWander && !root.isGrabbed && !root.isLifted && !root.isAirborne && !wanderMoveAnim.running
+        running: root.autoWander && !root.isGrabbed && !root.isLifted && !root.isAirborne && !wanderMoveAnim.running && !root.videoActivityLock && !root.danceBurstActive
         onTriggered: {
-            // Next action in 3.6–7.8 seconds (calm, organic rhythm)
-            interval = 3600 + Math.floor(Math.random() * 4200)
-            if (root.reactionState !== "none" || root.healthMood === "low_battery") {
+            // Next action in 3.4–7.2 seconds (calm, organic rhythm)
+            interval = 3400 + Math.floor(Math.random() * 3800)
+            if (root.reactionState !== "none" || root.healthMood === "low_battery" || root.videoActivityLock || root.danceBurstActive) {
                 return
             }
 
             const canMove = root.maxX > 18
             const roll = Math.random()
-            if (canMove && roll < 0.44) {
-                root.startAutonomousStroll()
-            } else if (canMove && roll < 0.58) {
-                root.startAutonomousHop()
+            if (root.musicModeActive) {
+                if (canMove && roll < 0.34) {
+                    root.startAutonomousStroll()
+                } else if (roll < 0.72) {
+                    root.startDanceBurst()
+                } else if (canMove && roll < 0.82) {
+                    root.startAutonomousHop()
+                } else {
+                    root.triggerSpontaneousAction(false)
+                }
             } else {
-                root.triggerSpontaneousAction(false)
+                if (canMove && roll < 0.44) {
+                    root.startAutonomousStroll()
+                } else if (canMove && roll < 0.58) {
+                    root.startAutonomousHop()
+                } else {
+                    root.triggerSpontaneousAction(false)
+                }
             }
         }
     }
@@ -627,7 +769,7 @@ Item {
         running: (root.avatarMode === "kumo" || root.isPixelAvatar) && !root.isGrabbed && !root.isLifted
         onTriggered: {
             interval = 3800 + Math.floor(Math.random() * 3400)
-            if (root.effectiveExpression === "idle" || root.effectiveExpression === "curious") {
+            if (root.effectiveExpression === "idle" || root.effectiveExpression === "curious" || root.effectiveExpression === "watching") {
                 root.isBlinking = true
                 blinkEndTimer.restart()
             }
@@ -680,16 +822,17 @@ Item {
         color: Qt.rgba(0, 0, 0, 0.34 * heightFactor)
     }
 
-    // Discreet floating emotion / status bubble above pet (embedded mode; in freeMode rendered by click-through effectsWin)
+    // Discreet floating emotion / status bubble above pet
+    // Renders in embedded mode AND inside full-screen Wayland surface (0ms instant "¡plop!" on landing impact!)
     Rectangle {
         id: speechBubble
-        visible: root.renderFloatingEffects && opacity > 0.01
-        opacity: (root.renderFloatingEffects && root.showBubbles && root.bubbleText.length > 0) ? 1.0 : 0.0
+        visible: root.showInlineBubble && opacity > 0.01
+        opacity: (root.showInlineBubble && root.showBubbles && root.bubbleText.length > 0) ? 1.0 : 0.0
         implicitWidth: bubbleLabel.implicitWidth + 16
         implicitHeight: bubbleLabel.implicitHeight + 8
         radius: root.isPixelAvatar ? 3 : Math.round(implicitHeight / 2)
         x: Math.max(4, Math.min(root.width - width - 4, root.visualPetX + (root.effectivePetSize - width) / 2))
-        y: Math.max(2, root.visualPetY + root.grooveOffsetY + root.walkBobY - height - 6)
+        y: Math.max(2, root.visualPetY + root.grooveOffsetY + root.walkBobY - height - 4)
         z: 10
         color: Qt.rgba(0.06, 0.07, 0.13, root.isPixelAvatar ? 0.88 : 0.78)
         border.width: root.isPixelAvatar ? 2 : 1
@@ -697,8 +840,8 @@ Item {
 
         Behavior on opacity {
             NumberAnimation {
-                duration: 180
-                easing.type: Easing.OutCubic
+                duration: 60
+                easing.type: Easing.OutQuad
             }
         }
 
@@ -838,7 +981,7 @@ Item {
             Rotation {
                 origin.x: petActor.width / 2
                 origin.y: petActor.height * 0.25
-                angle: root.isLifted ? root.liftTilt : 0
+                angle: root.isLifted ? root.liftTilt : (root.isPixelAvatar ? 0 : root.danceTilt)
             },
             Rotation {
                 origin.x: petActor.width / 2
@@ -1016,10 +1159,11 @@ Item {
                     NumberAnimation { duration: 160; easing.type: Easing.OutQuad }
                 }
 
-                // Standard / Blinking / Surprised Eyes
+                // Standard / Blinking / Surprised / Watching Eyes
                 Item {
                     visible: root.effectiveExpression === "idle"
                         || root.effectiveExpression === "curious"
+                        || root.effectiveExpression === "watching"
                         || root.effectiveExpression === "lifted"
                         || root.effectiveExpression === "falling"
                         || root.effectiveExpression === "surprised"
@@ -1213,8 +1357,85 @@ Item {
                         if (e === "sleepy" || e === "low_battery") return "–"
                         if (e === "hot") return "﹏"
                         if (e === "landed" || e === "dizzy") return "~"
-                        if (e === "curious") return "·"
+                        if (e === "curious" || e === "watching") return "·"
                         return "ω"
+                    }
+                }
+
+                // Sitting Tablet & Mini Pixel-Style Screen for Built-in Vector Kumo when watching a video
+                Item {
+                    visible: root.effectiveExpression === "watching"
+                    x: 20 * builtInKumo.u
+                    y: 62 * builtInKumo.u
+                    width: 60 * builtInKumo.u
+                    height: 32 * builtInKumo.u
+                    z: 6
+
+                    // Tablet bezel
+                    Rectangle {
+                        anchors.fill: parent
+                        radius: 4 * builtInKumo.u
+                        color: "#0f172a"
+                        border.width: Math.max(1.5, 2 * builtInKumo.u)
+                        border.color: "#475569"
+
+                        // Mini animated pixel screen
+                        Rectangle {
+                            anchors.fill: parent
+                            anchors.margins: 4 * builtInKumo.u
+                            radius: 2 * builtInKumo.u
+                            color: {
+                                const showIdx = Math.floor((root.tabletFrame % 36) / 12)
+                                if (showIdx === 0) return "#0284c7"
+                                if (showIdx === 1) return "#1e1b4b"
+                                return "#fb923c"
+                            }
+
+                            // Ground / ocean bar
+                            Rectangle {
+                                anchors.left: parent.left
+                                anchors.right: parent.right
+                                anchors.bottom: parent.bottom
+                                height: parent.height * 0.34
+                                color: {
+                                    const showIdx = Math.floor((root.tabletFrame % 36) / 12)
+                                    if (showIdx === 0) return "#22c55e"
+                                    if (showIdx === 1) return "#0f172a"
+                                    return "#0284c7"
+                                }
+                            }
+
+                            // Moving pixel actor on Kumo's tablet screen
+                            Rectangle {
+                                width: 6 * builtInKumo.u
+                                height: 6 * builtInKumo.u
+                                x: (6 + ((root.tabletFrame * 5) % 34)) * builtInKumo.u
+                                y: ((root.tabletFrame % 4 < 2) ? 5 : 9) * builtInKumo.u
+                                color: "#fde047"
+                            }
+                        }
+                    }
+
+                    // Two fluffy cloud paws gripping left & right sides of the tablet
+                    Rectangle {
+                        x: -4 * builtInKumo.u
+                        y: 11 * builtInKumo.u
+                        width: 10 * builtInKumo.u
+                        height: 11 * builtInKumo.u
+                        radius: 5 * builtInKumo.u
+                        color: builtInKumo.cloudTint
+                        border.width: Math.max(1, 1.3 * builtInKumo.u)
+                        border.color: builtInKumo.outlineColor
+                    }
+                    Rectangle {
+                        x: parent.width - 6 * builtInKumo.u
+                        y: 11 * builtInKumo.u
+                        width: 10 * builtInKumo.u
+                        height: 11 * builtInKumo.u
+                        radius: 5 * builtInKumo.u
+                        color: builtInKumo.cloudTint
+                        border.width: Math.max(1, 1.3 * builtInKumo.u)
+                        border.color: builtInKumo.outlineColor
                     }
                 }
 
@@ -1282,6 +1503,10 @@ Item {
                 isBlinking: root.isBlinking
                 facingRight: root.facingRight
                 walkStep: root.walkStep
+                isDancing: root.isDancing
+                danceMove: root.danceMove
+                danceBeat: root.danceBeat
+                tabletFrame: root.tabletFrame
                 accentColor: root.accentColor
             }
         }
@@ -1337,6 +1562,9 @@ Item {
             root.isLifted = false
             root.isAirborne = false
             root.isThrown = false
+            root.landedBubbleShown = false
+            root.danceBurstActive = false
+            danceBurstTimer.stop()
 
             wanderMoveAnim.stop()
             spinAnim.stop()
@@ -1495,6 +1723,11 @@ Item {
                 root.isLifted = false
                 root.liftTilt = 0
                 root.dropPeakY = root.petY
+                root.landedBubbleShown = false
+                if (root.bubbleText === "¡eh!") {
+                    root.bubbleText = ""
+                    bubbleHideTimer.stop()
+                }
                 root.isThrown = true
                 root.isAirborne = true
             }
@@ -1505,6 +1738,7 @@ Item {
             root.isLifted = false
             root.liftTilt = 0
             root.isThrown = false
+            root.landedBubbleShown = false
             root.reactionState = "none"
             fullDragSynced = false
             liftTiltDecayTimer.stop()

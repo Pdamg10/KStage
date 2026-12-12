@@ -350,7 +350,7 @@ KCM.SimpleKCM {
         CheckBox {
             id: petMusicCheck
             visible: stagePage.isPetMode
-            text: "Bailar y usar audífonos al sonar música"
+            text: "Bailar con música y ver tablet con videos"
         }
 
         CheckBox {

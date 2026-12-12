@@ -23,15 +23,17 @@ Diseñado bajo el principio **`Idle = 0 FPS`**: solo el módulo activo vive en m
   - **Cine y Series (6):** Grogu (Baby Yoda), Stitch, WALL·E, Tripulante (Among Us), Chimuelo (Toothless), Baymax.
   - Además: **Kumo** (espíritu nube vectorial nativo) o cualquier **imagen/GIF/WebP personalizado**.
 - **Libertad total en toda la pantalla (KDE Wayland/X11 & Windows):** la mascota vive en su propia ventana transparente independiente (`org.kde.layershell` en Plasma 6 / overlay frameless en Windows) para que puedas agarrarla, lanzarla y verla pasear por **todo tu monitor** (rebotando en los bordes reales y aterrizando sobre tu barra de tareas) sin tener que agrandar el widget del reloj. Opcionalmente puedes elegir si va siempre encima de ventanas o volver a meterla dentro de la caja del widget.
-- **Física e interacción (`Idle = 0 FPS`):** arrastra para levantar y lanzar con gravedad y rebote, clic para **12 reacciones variadas**, clics rápidos para cosquillas, y paseo autónomo por toda la pantalla con salticos y **13 acciones espontáneas**.
-- **18 expresiones faciales en pixel-art 1:1 puro** (cero *mixels*, contraste automático de ojos, burbuja retro): feliz, enamorada (`♥`), guiño (`;)`), lengüita (`:P`), gafas (`B)`), estrellitas, curiosa (`?`), sorprendida (`!?`), tímida (`///`), enojada, presumida, mareada, sueño (`zZz`), calor, carga alta y modo música con audífonos + **4 notas musicales flotantes**.
+- **Física e interacción (`Idle = 0 FPS`):** arrastra para levantar y lanzar con gravedad, rebote y burbuja **`"¡plop!"` instantánea** al primer contacto con el piso; clic para **12 reacciones variadas**, clics rápidos para cosquillas, y paseo autónomo por toda la pantalla con salticos y **13 acciones espontáneas**.
+- **Baile pixel-art 1:1 con música:** al reproducir música, tu mascota se pone audífonos con **4 notas musicales flotantes** y combina paseos y expresiones aleatorias con **ráfagas de baile en pixel-art puro** de 4 pasos distintos (*side-step shuffle*, giro con saltito, *disco paw wave* y doble salto).
+- **Modo Video con tablet pixel-art:** al detectar un video por MPRIS2 (YouTube, Twitch, Netflix, anime en navegador, VLC, mpv, Haruna, etc.), la mascota se sienta tranquila sosteniendo una **tablet pixel-art `1:1`** con patitas de su propio color mientras reproduce **3 mini-animaciones 8-bit** (plataformas, cohete espacial y atardecer en el mar).
+- **19 estados y expresiones en pixel-art 1:1 puro** (cero *mixels*, contraste automático de ojos, burbuja retro): feliz, enamorada (`♥`), guiño (`;)`), lengüita (`:P`), gafas (`B)`), estrellitas, curiosa (`?`), sorprendida (`!?`), tímida (`///`), enojada, presumida, mareada, sueño (`zZz`), calor, carga alta, modo baile con audífonos y modo tablet viendo video.
 
 ### Salud Discreta del Equipo
 - Sensores nativos de KDE (`org.kde.ksysguard.sensors` + `org.kde.plasma.private.battery`): **CPU**, **RAM**, **Temperatura CPU** y **Batería** (compatible con laptops y PCs de escritorio).
 - **Cero ruido visual:** oculta en reposo por defecto (`smart`); asoma brevemente al pasar el cursor, de forma periódica o si se cruza un umbral de alerta (y hace reaccionar a tu mascota si lo activas).
 
 ### Barra de Música MPRIS2 / SMTC + Escenario Multimedia
-- **MPRIS2 por eventos (Linux) / SMTC (Windows):** compatible con Spotify, YouTube/navegador, Elisa, VLC, Rhythmbox o cualquier reproductor favorito configurable.
+- **MPRIS2 por eventos (Linux) / SMTC (Windows):** compatible con Spotify, YouTube/navegador, Elisa, VLC, mpv, Haruna, Rhythmbox o cualquier reproductor favorito configurable, con **detección automática música vs. video** en KDE Plasma 6 para alternar entre baile y tablet en la mascota.
 - **Personalización completa del reproductor:** 4 estilos visuales (**Tarjeta clásica**, **Píldora compacta**, **Flotante transparente** y **Vinilo giratorio**), 3 tamaños (`compact` / `normal` / `large`), 3 ubicaciones (`above_clock` / `below_clock` / `bottom`), 3 formas de carátula (`rounded` / `circle` / `square`), ancho máximo, opacidad, redondeo, colores propios de tarjeta y acento, barra de progreso interactiva (clic para adelantar en Linux), rueda de volumen y toggles granulares (carátula, artista, álbum, etiqueta del reproductor y controles).
 - **Modo Media (`Image`, `AnimatedImage`, `QtMultimedia`):** archivo único o carpeta completa con botones `⏮ ⏯ 🔇 ⏭` al pasar el cursor y **pausa automática al usar batería**.
 - **Barra flotante de cambio rápido:** pasa el cursor por el widget para alternar en 1 clic entre `🕒 Reloj · 🐾 Mascota · 🎬 Media` descargando instantáneamente los módulos inactivos.
@@ -104,7 +106,7 @@ kpackagetool6 -t Plasma/Applet -r org.pham.widget
 ```bash
 ./scripts/build-plasmoid.sh
 ```
-Esto valida todos los archivos QML con `qmllint` y genera un paquete limpio en `dist/org.pham.widget-v0.7.0.plasmoid` listo para subir a **KDE Store / Pling** o **GitHub Releases**.
+Esto valida todos los archivos QML con `qmllint` y genera un paquete limpio en `dist/org.pham.widget-v*.plasmoid` listo para subir a **KDE Store / Pling** o **GitHub Releases**.
 
 ---
 
