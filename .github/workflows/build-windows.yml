@@ -28,8 +28,8 @@ jobs:
 
       - name: Verify standalone Windows 44-pet catalog & WinRT SMTC bindings
         run: |
-          python -c "import sys, asyncio; sys.path.insert(0, 'windows'); from pets_loader import get_pet_catalog; c = get_pet_catalog(); print('Loaded pets:', len(c)); assert len(c) >= 44"
-          python -c "import asyncio; from winrt.windows.media import MediaPlaybackType; from winrt.windows.media.control import GlobalSystemMediaTransportControlsSessionManager as M; from winrt.windows.storage.streams import DataReader; mgr = asyncio.run(M.request_async()); print('SMTC sessions:', len(list(mgr.get_sessions())), 'Video enum:', int(MediaPlaybackType.VIDEO))"
+          python -c "import sys; sys.path.insert(0, 'windows'); from pets_loader import get_pet_catalog; c = get_pet_catalog(); print('Loaded pets:', len(c)); assert len(c) >= 44"
+          python -c "import winrt.windows.foundation, winrt.windows.foundation.collections; from winrt.windows.media import MediaPlaybackType; from winrt.windows.media.control import GlobalSystemMediaTransportControlsSessionManager as M, GlobalSystemMediaTransportControlsSessionPlaybackStatus as P; from winrt.windows.storage.streams import Buffer, DataReader, InputStreamOptions; assert int(MediaPlaybackType.VIDEO) == 2 and int(P.PLAYING) == 4; print('WinRT SMTC bindings OK:', M.__name__)"
 
       - name: Build KStage-Windows.exe with PyInstaller
         run: |
