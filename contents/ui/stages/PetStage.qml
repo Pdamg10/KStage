@@ -246,7 +246,7 @@ Item {
             { id: "proud", bubble: "", hopVy: -140, spin: false },
             { id: "spin", bubble: "", hopVy: -320, spin: true },
             { id: "dizzy", bubble: "", hopVy: -190, spin: true },
-            { id: "sleepy", bubble: "", hopVy: 0, spin: false }
+            { id: "sleepy", bubble: "zzz", hopVy: 0, spin: false }
         ]
 
         let idx = Math.floor(Math.random() * reactions.length)
@@ -292,7 +292,7 @@ Item {
             { id: "wink", bubble: "", duration: 2300, type: "wiggle" },
             { id: "love", bubble: "", duration: 2400, type: "bounce" },
             { id: "proud", bubble: "", duration: 2500, type: "stretch" },
-            { id: "sleepy", bubble: "", duration: 3000, type: "cozy" },
+            { id: "sleepy", bubble: "zzz", duration: 3000, type: "cozy" },
             { id: "cheeky", bubble: "", duration: 2300, type: "wiggle" },
             { id: "cool", bubble: "", duration: 2800, type: "stretch" },
             { id: "shy", bubble: "", duration: 2100, type: "cozy" },

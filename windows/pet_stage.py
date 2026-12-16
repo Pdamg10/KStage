@@ -585,7 +585,7 @@ class PetStageWidget(QWidget):
             ("proud", "", -140.0, False),
             ("spin", "", -320.0, True),
             ("dizzy", "", -190.0, True),
-            ("sleepy", "", 0.0, False),
+            ("sleepy", "zzz", 0.0, False),
         ]
         idx = random.randrange(len(reactions))
         if idx == self._last_reaction_idx:
@@ -628,7 +628,7 @@ class PetStageWidget(QWidget):
             ("wink", "", 2300, "wiggle"),
             ("love", "", 2400, "bounce"),
             ("proud", "", 2500, "stretch"),
-            ("sleepy", "", 3000, "cozy"),
+            ("sleepy", "zzz", 3000, "cozy"),
             ("cheeky", "", 2300, "wiggle"),
             ("cool", "", 2800, "stretch"),
             ("shy", "", 2100, "cozy"),

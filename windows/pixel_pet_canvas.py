@@ -406,7 +406,15 @@ def draw_pixel_pet(
         draw_canvas_px(15, 3, QColor("#f59e0b"))
         draw_canvas_px(14, 4, QColor("#f59e0b"))
     elif expr in ("sleepy", "low_battery"):
-        for cx, cy in ((14, 1), (15, 1), (16, 1), (15, 2), (14, 3), (15, 3), (16, 3)):
+        # Crisp 4x4 1:1 pixel "Z" with diagonal (mirror-compensated so it always reads forward!)
+        z_top_diag_x = 16 if facing_right else 15
+        z_bot_diag_x = 15 if facing_right else 16
+        for cx, cy in (
+            (14, 0), (15, 0), (16, 0), (17, 0),
+            (z_top_diag_x, 1),
+            (z_bot_diag_x, 2),
+            (14, 3), (15, 3), (16, 3), (17, 3),
+        ):
             draw_canvas_px(cx, cy, accent_col)
 
     # 5B. Pure 1:1 Pixel-Art Dance Accents (waving paws, beat sparkles, jump pips)

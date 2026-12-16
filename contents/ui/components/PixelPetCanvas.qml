@@ -32,6 +32,7 @@ Canvas {
     onExpressionChanged: requestPaint()
     onWearingHeadphonesChanged: requestPaint()
     onIsBlinkingChanged: requestPaint()
+    onFacingRightChanged: if (expression === "sleepy" || expression === "low_battery") requestPaint()
     onWalkStepChanged: requestPaint()
     onIsDancingChanged: requestPaint()
     onDanceMoveChanged: requestPaint()
@@ -473,14 +474,19 @@ Canvas {
             drawCanvasPx(15, 3, "#f59e0b")
             drawCanvasPx(14, 4, "#f59e0b")
         } else if (expr === "sleepy" || expr === "low_battery") {
-            // Crisp 1:1 pixel "z"
-            drawCanvasPx(14, 1, accentHex)
-            drawCanvasPx(15, 1, accentHex)
-            drawCanvasPx(16, 1, accentHex)
-            drawCanvasPx(15, 2, accentHex)
+            // Crisp 4x4 1:1 pixel "Z" with diagonal (mirror-compensated so it always reads forward!)
+            const zTopDiagX = facingRight ? 16 : 15
+            const zBotDiagX = facingRight ? 15 : 16
+            drawCanvasPx(14, 0, accentHex)
+            drawCanvasPx(15, 0, accentHex)
+            drawCanvasPx(16, 0, accentHex)
+            drawCanvasPx(17, 0, accentHex)
+            drawCanvasPx(zTopDiagX, 1, accentHex)
+            drawCanvasPx(zBotDiagX, 2, accentHex)
             drawCanvasPx(14, 3, accentHex)
             drawCanvasPx(15, 3, accentHex)
             drawCanvasPx(16, 3, accentHex)
+            drawCanvasPx(17, 3, accentHex)
         }
 
         // 5B. Pure 1:1 Pixel-Art Dance Accents (raised paws, beat sparkles, hop lines!)
